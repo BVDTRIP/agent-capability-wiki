@@ -272,6 +272,8 @@ class CapWikiEngine:
             endpoint=enrichment.endpoint,
             model=enrichment.model,
             api_key_env=enrichment.api_key_env,
+            vertex_project=enrichment.vertex_project,
+            vertex_location=enrichment.vertex_location,
         )
         graph = build_skill_graph(
             skill_list,

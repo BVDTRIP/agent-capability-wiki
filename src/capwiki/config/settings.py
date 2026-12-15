@@ -24,11 +24,13 @@ class SemanticConfig(BaseModel):
 
 
 class EnrichmentConfig(BaseModel):
-    provider: Literal["deterministic", "ollama", "openai_compat"] = "deterministic"
+    provider: Literal["deterministic", "ollama", "openai_compat", "vertex_carbon"] = "deterministic"
     model: str | None = None
     endpoint: str | None = None
     api_key_env: str | None = None
     remote_consent_granted: bool = False
+    vertex_project: str | None = None
+    vertex_location: str | None = None
 
 
 class CapWikiConfig(BaseModel):

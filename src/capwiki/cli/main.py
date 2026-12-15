@@ -45,6 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
     p_search.add_argument("--json", action="store_true", dest="as_json")
 
+    p_library = sub.add_parser("query-library", help="Search the synchronized skill catalogs")
+    p_library.add_argument("query", nargs="+")
+    p_library.add_argument("--top", type=int, default=5)
+    p_library.add_argument("--json", action="store_true", dest="as_json")
+    p_library.add_argument("--carbon", action="store_true")
+
     p_graph = sub.add_parser("graph", help="Navigate the synchronized skill graph")
     graph_actions = p_graph.add_subparsers(dest="action", required=True)
     graph_actions.add_parser("query").add_argument("query")
@@ -135,6 +141,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{res['retrieval_mode']}] {len(res['items'])} result(s)")
             for item in res["items"]:
                 print(f"- {item['name']} ({item['score']}, {item['availability']}): {item['description']}")
+        return 0
+
+    if args.command == "query-library":
+        from capwiki.core.query_library import query_library
+
+        if args.top < 1:
+            parser.error("--top must be positive")
+        result = query_library(paths, " ".join(args.query), max_results=args.top, use_carbon=args.carbon)
+        if args.as_json:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            for tier in ("tier1_local", "tier2_awesome", "tier3_mcp"):
+                for item in result[tier]:
+                    print(f"{item['score']:.2f} {item['name']} ({tier})")
         return 0
 
     if args.command == "graph":

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from capwiki.adapters.runtimes import _atomic_write_text
+from capwiki.semantic.carbon_client import enrich_carbon_batches
 from capwiki.semantic.providers import OllamaProvider
 
 _STOPWORDS = {
@@ -300,6 +301,8 @@ def build_semantic_overlay(
     endpoint: str | None = None,
     model: str | None = None,
     api_key_env: str | None = None,
+    vertex_project: str | None = None,
+    vertex_location: str | None = None,
 ) -> dict[str, Any]:
     """Incrementally build and cache the user's semantic overlay from discovered skills."""
     cache: dict[str, dict[str, Any]] = {}
@@ -318,15 +321,13 @@ def build_semantic_overlay(
         "model": model,
         "credential_env": api_key_env,
         "remote_consent": remote_consent_granted,
+        "vertex_project": hashlib.sha256((vertex_project or "").encode("utf-8")).hexdigest(),
+        "vertex_location": vertex_location,
     }
-    entries: list[dict[str, Any]] = []
-    cache_hits = 0
-    cache_misses = 0
-    new_cache: dict[str, dict[str, Any]] = {}
+    def identity(skill):
+        return skill.get("sha256") or hashlib.sha256(str(skill).encode("utf-8")).hexdigest()
 
-    for skill in sorted(skills, key=lambda s: s["canonical_id"]):
-        cid = skill["canonical_id"]
-        sha = skill.get("sha256") or hashlib.sha256(str(skill).encode("utf-8")).hexdigest()
+    def cached_record(cid, sha):
         cached = cache.get(cid)
         if (
             isinstance(cached, dict)
@@ -334,11 +335,42 @@ def build_semantic_overlay(
             and cached.get("provider_identity") == provider_identity
             and isinstance(cached.get("record"), dict)
         ):
-            rec = cached["record"]
+            return cached["record"]
+        return None
+
+    carbon_metadata = {}
+    if enrich_provider == "vertex_carbon" and remote_consent_granted:
+        carbon_metadata = enrich_carbon_batches(
+            [
+                {
+                    "slug": skill["canonical_id"],
+                    "name": skill["name"],
+                    "excerpt": str(skill.get("content") or skill.get("body") or skill.get("description") or "")[:1800],
+                }
+                for skill in sorted(skills, key=lambda skill: skill["canonical_id"])
+                if cached_record(skill["canonical_id"], identity(skill)) is None
+            ],
+            model=model, project=vertex_project, location=vertex_location,
+            remote_consent_granted=remote_consent_granted,
+        )
+
+    entries: list[dict[str, Any]] = []
+    cache_hits = 0
+    cache_misses = 0
+    new_cache: dict[str, dict[str, Any]] = {}
+    for skill in sorted(skills, key=lambda item: item["canonical_id"]):
+        cid = skill["canonical_id"]
+        sha = identity(skill)
+        cached = cached_record(cid, sha)
+        if cached is not None:
+            rec = cached
             cache_hits += 1
         else:
             rec = _level1_enrich(skill)
-            if enrich_provider != "deterministic":
+            extra = None
+            if enrich_provider == "vertex_carbon":
+                extra = carbon_metadata.get(cid)
+            elif enrich_provider != "deterministic":
                 extra = _level2_llm_metadata(
                     skill,
                     provider=enrich_provider,
@@ -347,10 +379,10 @@ def build_semantic_overlay(
                     api_key_env=api_key_env,
                     remote_consent_granted=remote_consent_granted,
                 )
-                if extra:
-                    merged = _merge_level2(rec, extra)
-                    if merged != rec:
-                        rec = {**merged, "enrichment_level": f"llm_{enrich_provider}"}
+            if extra:
+                merged = _merge_level2(rec, extra)
+                if merged != rec:
+                    rec = {**merged, "enrichment_level": f"llm_{enrich_provider}"}
             cache_misses += 1
         if enrich_provider == "deterministic" or rec["enrichment_level"] != "deterministic_l1":
             new_cache[cid] = {"sha256": sha, "provider_identity": provider_identity, "record": rec}

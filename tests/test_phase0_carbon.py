@@ -200,3 +200,43 @@ def test_classifies_obsolete_carbon_entries_without_creating_ghosts(tmp_path: Pa
     unmatched_ids = {x["canonical_id"] for x in result["unmatched_needs_fresh_extraction"]}
     assert "ghost-only" not in unmatched_ids
     assert "changelog" not in unmatched_ids
+
+def test_original_batch_concurrency_consent_and_cache(tmp_path, monkeypatch):
+    import asyncio
+    import re
+
+    from capwiki.semantic.overlay import build_semantic_overlay
+
+    batches = []
+    active = peak = 0
+
+    async def carbon(prompt, **options):
+        nonlocal active, peak
+        assert options["project"] == "synthetic-project"
+        assert options["remote_consent_granted"] is True
+        keys = re.findall(r"^### SKILL: (\S+) \(name:", prompt, re.M)
+        batches.append(keys)
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        return {"skills": {key: {"aliases": [f"semantic alias {key}"]} for key in keys}}
+
+    monkeypatch.setattr("capwiki.semantic.carbon_client.call_carbon_json", carbon)
+    skills = [
+        {"canonical_id": f"skill::fixture-{i}", "name": f"fixture-{i}", "content": "synthetic content", "sha256": str(i)}
+        for i in range(10)
+    ]
+    options = dict(
+        overlay_path=tmp_path / "overlay.json", cache_path=tmp_path / "cache.json",
+        enrich_provider="vertex_carbon", vertex_project="synthetic-project",
+    )
+    denied = build_semantic_overlay(skills, **options)
+    assert not batches
+    assert all(record["enrichment_level"] == "deterministic_l1" for record in denied["skills"])
+    result = build_semantic_overlay(skills, **options, remote_consent_granted=True)
+    assert sorted(map(len, batches)) == [1, 3, 3, 3]
+    assert peak == 3
+    assert all(record["enrichment_level"] == "llm_vertex_carbon" for record in result["skills"])
+    result = build_semantic_overlay(skills, **options, remote_consent_granted=True)
+    assert result["cache_hits"] == 10 and len(batches) == 4

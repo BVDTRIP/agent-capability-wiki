@@ -140,10 +140,10 @@ def search_skills(
                 "reason": it.get("description") or it.get("reason", ""),
                 "canonicalId": it.get("canonical_id", ""),
             }
-            for it in eng_res["items"][:eff_limit]
+            for it in eng_res["items"] if it.get("usable", True)
         ]
         activity = {
-            "state": "empty" if eng_res["abstained"] else "found",
+            "state": "empty" if not items else "found",
             "backend": f"capwiki-{eng_res['retrieval_mode']}",
             "latency_ms": elapsed_ms,
             "query": query or "(nessuna query)",

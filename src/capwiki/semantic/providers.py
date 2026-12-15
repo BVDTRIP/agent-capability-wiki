@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from abc import ABC, abstractmethod
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
@@ -86,20 +88,57 @@ class OllamaProvider(SemanticProvider):
 
     name = "ollama"
 
-    def __init__(self, model: str = "nomic-embed-text", endpoint: str = "http://127.0.0.1:11434", timeout: float = 2.0) -> None:
+    def __init__(self, model: str = "nomic-embed-text", endpoint: str = "http://127.0.0.1:11434", timeout: float = 2.0, remote_consent_granted: bool = False) -> None:
         self.model = model
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
+        self.remote_consent_granted = remote_consent_granted
+
+    def _local_endpoint(self) -> bool:
+        try:
+            url = urlsplit(self.endpoint)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                return False
+            if url.hostname == "localhost":
+                return True
+            return ipaddress.ip_address(url.hostname).is_loopback
+        except ValueError:
+            return False
+
+    def _endpoint_allowed(self) -> bool:
+        try:
+            url = urlsplit(self.endpoint)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                return False
+        except ValueError:
+            return False
+        return self.remote_consent_granted or self._local_endpoint()
+
+    def _open(self, request, timeout):
+        if self.remote_consent_granted:
+            return urllib.request.urlopen(request, timeout=timeout)
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        # No proxy or redirect can silently turn local-only requests into remote ones.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        return opener.open(request, timeout=timeout)
 
     def is_available(self) -> bool:
+        if not self._endpoint_allowed():
+            return False
         try:
             req = urllib.request.Request(f"{self.endpoint}/api/tags", method="GET")
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req, self.timeout) as resp:
                 return resp.status == 200
         except (urllib.error.URLError, OSError):
             return False
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        if not self._endpoint_allowed():
+            raise PermissionError("Remote Ollama endpoint requires explicit remote consent")
         out: list[list[float]] = []
         for text in texts:
             body = json.dumps({"model": self.model, "prompt": text}).encode("utf-8")
@@ -109,7 +148,7 @@ class OllamaProvider(SemanticProvider):
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=max(self.timeout, 10.0)) as resp:
+            with self._open(req, max(self.timeout, 10.0)) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
                 out.append([float(x) for x in payload["embedding"]])
         return out

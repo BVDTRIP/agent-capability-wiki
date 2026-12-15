@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         home = Path(args.home) if args.home else Path.home()
         runtimes = detect_all_runtimes(home)
         cfg = CapWikiConfig.load(paths.config_file)
-        if not cfg.sources:
+        if not paths.config_file.exists():
             discovered_sources = []
             for adapter in ALL_ADAPTERS:
                 discovered_sources.extend(adapter.discover_sources(home))
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"[{res['retrieval_mode']}] {len(res['items'])} result(s)")
             for item in res["items"]:
-                print(f"- {item['name']} ({item['score']}): {item['description']}")
+                print(f"- {item['name']} ({item['score']}, {item['availability']}): {item['description']}")
         return 0
 
     if args.command == "providers":

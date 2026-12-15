@@ -23,8 +23,9 @@ class HybridRetriever:
         abstention_min_score: float = 0.0,
         rrf_k: int = 60,
         semantic_weight: float = 0.65,
+        eligible_ids: set[str] | None = None,
     ) -> dict:
-        if not self.provider.is_available() or self.vector_store is None:
+        if self.vector_store is None or eligible_ids == set() or not self.provider.is_available():
             ordered = sorted(lexical_scores.items(), key=lambda x: x[1], reverse=True)
             items = [
                 {
@@ -45,7 +46,7 @@ class HybridRetriever:
             }
 
         q_vec = self.provider.embed([query])[0]
-        raw_sem_hits = dict(self.vector_store.search(q_vec, top_k=max(top_k * 4, 20)))
+        raw_sem_hits = dict(self.vector_store.search(q_vec, top_k=max(top_k * 4, 20), allowed_ids=eligible_ids))
         sem_hits = {
             cid: score
             for cid, score in raw_sem_hits.items()

@@ -73,8 +73,8 @@ class VectorStore:
         )
         self.db.commit()
 
-    def search(self, query_vector: list[float], *, top_k: int = 10) -> list[tuple[str, float]]:
+    def search(self, query_vector: list[float], *, top_k: int = 10, allowed_ids: set[str] | None = None) -> list[tuple[str, float]]:
         rows = self.db.execute("SELECT canonical_id, vector_blob FROM vectors").fetchall()
-        scored = [(cid, _cosine(query_vector, _unpack(blob))) for cid, blob in rows]
+        scored = [(cid, _cosine(query_vector, _unpack(blob))) for cid, blob in rows if allowed_ids is None or cid in allowed_ids]
         scored.sort(key=lambda item: item[1], reverse=True)
         return scored[:top_k]

@@ -55,6 +55,11 @@ def marketplace(record):
     return ""
 
 
+def _is_junction(path):
+    fn = getattr(path, "is_junction", None)
+    return bool(fn()) if callable(fn) else False
+
+
 def _is_within_authorized(target, authorized_bases):
     try:
         resolved = target.resolve(strict=True)
@@ -175,7 +180,7 @@ class Registry:
                         if entry.name in {".git", "node_modules", ".venv", "__pycache__"}:
                             continue
                         epath = Path(entry.path)
-                        is_link = entry.is_symlink() or epath.is_junction()
+                        is_link = entry.is_symlink() or _is_junction(epath)
                         if is_link:
                             if not epath.exists():
                                 unavailable(epath, "broken junction or symlink", "BROKEN_LINK")
@@ -342,7 +347,7 @@ class Registry:
                                 status = "BROKEN_LINK"
                                 compliance = "BROKEN_LINK"
                                 counts["broken_link"] += 1
-                    elif declared.is_symlink() or declared.parent.is_junction():
+                    elif declared.is_symlink() or _is_junction(declared.parent):
                         status = "BROKEN_LINK"
                         compliance = "BROKEN_LINK"
                         counts["broken_link"] += 1

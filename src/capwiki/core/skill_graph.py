@@ -135,6 +135,48 @@ def build_extraction(skills: list[dict[str, Any]], overlay_path: Path) -> dict[s
     }
 
 
+def _build_native_graph(extraction: dict[str, Any], source_root: Path):
+    from copy import deepcopy
+    from graphify.build import build_from_json
+    from networkx.utils import graphs_equal
+
+    # Graphify's root normalization repeatedly resolves external source paths
+    # (including once per edge). External absolute paths are left unchanged by
+    # that algorithm. Prove containment once per unique path, without changing
+    # the native graph construction or canonical identity.
+    root = source_root.resolve()
+    external: set[str] = set()
+    hubs, normalized_hubs = [], []
+    for node in extraction["nodes"]:
+        source = node["source_file"]
+        path = Path(source)
+        if node["id"].startswith("domain__") and node.get("tier") == "domain_hub":
+            if not path.is_absolute() or not path.is_relative_to(root) or path.resolve() != path:
+                break
+            hub = {**node, "source_file": path.relative_to(root).as_posix()}
+            hubs.append(node)
+            normalized_hubs.append(hub)
+        elif source in external:
+            continue
+        elif path.is_absolute() and not path.is_relative_to(root) and not path.resolve().is_relative_to(root):
+            external.add(source)
+        else:
+            break
+    else:
+        if all(edge["source_file"] in external for edge in extraction["edges"]):
+            # The native builder may re-key nodes from their source names.
+            # Check only the generated hubs, the sole paths we relativize.
+            # Retain the root-aware path if native normalization disagrees.
+            if not hubs or graphs_equal(
+                build_from_json({"nodes": deepcopy(hubs), "edges": []}, root=str(root), directed=False),
+                build_from_json({"nodes": deepcopy(normalized_hubs), "edges": []}, directed=False),
+            ):
+                for original, normalized in zip(hubs, normalized_hubs):
+                    original["source_file"] = normalized["source_file"]
+                return build_from_json(extraction, directed=False)
+    return build_from_json(extraction, root=str(source_root), directed=False)
+
+
 def build_skill_graph(
     skills: list[dict[str, Any]],
     *,
@@ -188,7 +230,7 @@ def build_skill_graph(
                 for edge in extraction["edges"]
             ],
         }
-        native_graph = build_from_json(native_input, root=str(source_root), directed=False)
+        native_graph = _build_native_graph(native_input, source_root)
         report, digest = _publish_graphify(native_graph, source_root, inputs, graphify_path)
         graph["navigation"] = "graphify"
         graph["graphify_sha256"] = digest

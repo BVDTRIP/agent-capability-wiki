@@ -228,3 +228,48 @@ def test_graphify_navigation_uses_the_authorized_snapshot(tmp_path, capfd):
     config.save(paths.config_file)
     assert cli_main(prefix + ["query", "wetland"]) == 1
     assert "authorization or revision changed" in capfd.readouterr().err
+
+
+def test_native_graph_path_optimization_preserves_graph_and_extraction(tmp_path, monkeypatch):
+    import copy
+    import sys
+    import pytest
+
+    if not ((3, 11, 5) <= sys.version_info[:3] < (3, 15, 0)):
+        pytest.skip("Graphify dependency unavailable on this Python version")
+    from graphify import build
+    from networkx.utils import graphs_equal
+    from capwiki.core.skill_graph import _build_native_graph, build_extraction
+
+    root = tmp_path / "instance"
+    root.mkdir()
+    overlay = root / "data/active-skill-semantic-overlay.json"
+    overlay.parent.mkdir()
+    overlay.write_text("{}", encoding="utf-8")
+    original_build = build.build_from_json
+    calls = []
+
+    def observe(payload, **kwargs):
+        calls.append(kwargs.get("root"))
+        return original_build(payload, **kwargs)
+
+    for internal in (False, True):
+        skills = []
+        for name, folder in (("tidal", root if internal else tmp_path / "external"), ("marsh", tmp_path / "external")):
+            path = folder / name / "SKILL.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic", encoding="utf-8")
+            skills.append({"node_id": f"skill::{name}", "name": name, "slug": name,
+                           "source_file": str(path), "tier": "hot", "domains": ["wetland", "survey"],
+                           "capabilities": ["survey"], "raw_text_lower": "see @marsh"})
+        raw = build_extraction(skills, overlay)
+        source_files = {skill["node_id"]: skill["source_file"] for skill in skills}
+        raw["edges"] = [{**edge, "source_file": source_files[edge["source"]]} for edge in raw["edges"]]
+        baseline, optimized = copy.deepcopy(raw), copy.deepcopy(raw)
+        expected = original_build(baseline, root=str(root), directed=False)
+        calls.clear()
+        monkeypatch.setattr(build, "build_from_json", observe)
+        actual = _build_native_graph(optimized, root)
+        assert graphs_equal(expected, actual)
+        assert baseline == optimized
+        assert (calls[-1] is not None) == internal

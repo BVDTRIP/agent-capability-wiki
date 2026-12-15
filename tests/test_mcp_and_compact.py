@@ -69,7 +69,10 @@ class McpAndCompactTests(unittest.TestCase):
             (skill_dir / "assets").mkdir()
             (skill_dir / "assets" / "icon.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 
-            with patch("capwiki.mcp.server._resolve_skill_entry", return_value=({"path": str(skill_dir / "SKILL.md")}, "skill::demo-skill", None)):
+            import hashlib
+            source = skill_dir / "SKILL.md"
+            verified_match = {"path": str(source), "digest": hashlib.sha256(source.read_bytes()).hexdigest()}
+            with patch("capwiki.mcp.server._resolve_skill_entry", return_value=(verified_match, "skill::demo-skill", None)):
                 ok = read_skill("demo-skill")
                 self.assertFalse(ok.is_error)
                 self.assertIn("## Resources", ok.content[0].text)

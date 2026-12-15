@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "memory":
-        store = SkillMemoryStore(paths.usage_log)
+        store = SkillMemoryStore.for_instance(paths)
         if args.action == "stats":
             print(json.dumps({"events": len(store._read_entries())}))
         elif args.action == "export":

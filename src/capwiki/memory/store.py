@@ -35,6 +35,17 @@ class SkillMemoryStore:
         self.log_path = Path(log_path)
         self.half_life_days = half_life_days
         self.max_boost = max_boost
+        self.vault = None
+        self.legacy_log = None
+
+    @classmethod
+    def for_instance(cls, paths):
+        from capwiki.core.feedback import STAGE_FILES
+
+        store = cls(paths.root / STAGE_FILES["USAGE"])
+        store.vault = paths.root
+        store.legacy_log = paths.usage_log
+        return store
 
     def record(
         self,
@@ -46,8 +57,11 @@ class SkillMemoryStore:
         provenance: str = "observed",
         timestamp: str | None = None,
         note: str | None = None,
+        tier: str = "unknown",
+        outcome: str | None = None,
     ) -> dict:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        if event not in _EVENT_WEIGHTS:
+            raise ValueError(f"Unsupported lifecycle event: {event!r}")
         entry = {
             "canonical_id": canonical_id,
             "event": event,
@@ -58,20 +72,34 @@ class SkillMemoryStore:
         }
         if note:
             entry["note"] = note
+        if self.vault is not None:
+            from capwiki.core.feedback import record_lifecycle_event
+            record_lifecycle_event(self.vault, entry, tier=tier, outcome=outcome)
+            return entry
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry
 
     def _read_entries(self) -> list[dict]:
-        if not self.log_path.is_file():
-            return []
         out: list[dict] = []
-        for line in self.log_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
+        for path in (self.legacy_log, self.log_path):
+            if path is None or not path.is_file():
+                continue
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
                 try:
-                    out.append(json.loads(line))
+                    row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(row, dict):
+                    continue
+                if path == self.log_path and self.vault is not None:
+                    if "lifecycle_event" not in row:
+                        continue
+                    row = {**row, "event": row["lifecycle_event"]}
+                out.append(row)
         return out
 
     def effective_score(self, canonical_id: str, *, query: str, current_sha256: str) -> float:
@@ -103,12 +131,24 @@ class SkillMemoryStore:
     def export_memory(self, dest: Path) -> Path:
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if self.log_path.is_file():
+        if self.vault is not None:
+            if dest.resolve() in {path.resolve() for path in (self.log_path, self.legacy_log)}:
+                raise ValueError("Export destination overlaps a memory ledger")
+            # Preserve both original usage records and older lifecycle records, not only the ranking view.
+            with dest.open("wb") as target:
+                for path in (self.legacy_log, self.log_path):
+                    if path is not None and path.is_file():
+                        data = path.read_bytes()
+                        target.write(data)
+                        if data and not data.endswith(b"\n"):
+                            target.write(b"\n")
+        elif self.log_path.is_file():
             shutil.copy2(self.log_path, dest)
         else:
             dest.write_text("", encoding="utf-8")
         return dest
 
     def clear_memory(self) -> None:
-        if self.log_path.is_file():
-            self.log_path.unlink()
+        for path in (self.legacy_log, self.log_path):
+            if path is not None and path.is_file():
+                path.unlink()

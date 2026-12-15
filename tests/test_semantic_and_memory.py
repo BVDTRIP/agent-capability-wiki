@@ -185,3 +185,27 @@ def test_embedding_batch_rejects_wrong_declared_dimension(tmp_path):
         assert store.identities() == {}
     finally:
         store.close()
+
+
+def test_instance_memory_preserves_legacy_bytes_and_exports_original_usage(tmp_path):
+    import json
+    from capwiki.config.paths import InstancePaths
+    from capwiki.core.feedback import record_usage_event, list_stage
+
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    old = SkillMemoryStore(paths.usage_log)
+    old.record("skill::tide", event="outcome_positive", query="survey tide", content_sha256="old-revision")
+    before = paths.usage_log.read_bytes()
+    record_usage_event(paths.root, "skill::tide", "recommended", task="survey tide")
+    store = SkillMemoryStore.for_instance(paths)
+    assert store.effective_score("skill::tide", query="survey tide", current_sha256="old-revision") > 0
+    store.record("skill::tide", event="outcome_positive", query="survey tide", content_sha256="new-revision")
+    assert paths.usage_log.read_bytes() == before
+    assert len(list_stage(paths.root, "USAGE")) == 2
+    assert len(store._read_entries()) == 2
+    exported = store.export_memory(tmp_path / "export.jsonl")
+    rows = [json.loads(line) for line in exported.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 3
+    assert any(row.get("event") == "recommended" for row in rows)
+    assert any(row.get("content_sha256") == "old-revision" for row in rows)
+    assert any(row.get("content_sha256") == "new-revision" for row in rows)

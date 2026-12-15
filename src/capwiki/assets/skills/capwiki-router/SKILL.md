@@ -13,7 +13,7 @@ Use CapWiki to discover relevant skills, check availability, and load instructio
 1. **MCP (preferred):**
    - Call `search_skills(query="<concise English keywords>", scope="task")` for targeted work (`scope="plan"` for multi-step workflows).
    - Call `read_skill(identifier)` to load the selected `SKILL.md`, and `read_skill_resource(identifier, relative_path)` for `references/` or `scripts/`.
-   - Call `record_skill_feedback(skill, outcome="used")` only after observing actual usage outcome.
+   - Call `record_skill_feedback(skill, outcome="used", query="<task keywords>", content_sha256="<hash returned by read_skill>")` only after observing actual usage outcome. Loading is not usage.
 2. **CLI fallback:**
    ```bash
    capwiki search "<concise English keywords>" --scope task --json

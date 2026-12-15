@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
@@ -80,7 +81,7 @@ class CapWikiEngine:
         self._source_override: list[SourceRoot] | None = None
         self.config = config or CapWikiConfig.load(self.paths.config_file)
         self.provider = provider or resolve_provider(self.config)
-        self.memory = SkillMemoryStore(self.paths.usage_log)
+        self.memory = SkillMemoryStore.for_instance(self.paths)
 
     def _refresh_config(self) -> None:
         self._config_from_disk = self._config_from_disk or self.paths.config_file.is_file()
@@ -431,7 +432,8 @@ class CapWikiEngine:
             if meta is None:
                 continue
             mem_boost = (self.memory.effective_score(cid, query=query, current_sha256=meta["sha256"])
-                         if meta["availability"] == "available" else 0.0)
+                         if meta["availability"] == "available"
+                         and current_revision(meta["source_path"], meta["sha256"]) else 0.0)
             if mem_boost != 0.0:
                 memory_applied = True
             final_score = round(item["score"] + mem_boost, 6)
@@ -469,16 +471,38 @@ class CapWikiEngine:
         *,
         event: MemoryEventType,
         query: str,
-        content_sha256: str,
+        content_sha256: str | None,
         note: str | None = None,
+        tier: str = "unknown",
+        outcome: str | None = None,
     ) -> dict:
-        return self.memory.record(
-            canonical_id,
-            event=event,
-            query=query,
-            content_sha256=content_sha256,
-            note=note,
-        )
+        from typing import get_args
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.retrieval import verified_skill_binding
+        from capwiki.core.wiki_index import WikiIndex
+
+        if event not in get_args(MemoryEventType):
+            raise ValueError(f"Unsupported lifecycle event: {event!r}")
+        self._refresh_config()
+        if (not self.config.telemetry_enabled
+                or os.environ.get("CAPABILITY_WIKI_NO_TELEMETRY", "").strip().lower() in {"1", "true", "yes"}):
+            return {"skipped": True, "reason": "telemetry_disabled"}
+        config = self.config
+        if self._source_override is not None and not self.paths.config_file.is_file():
+            config = config.model_copy(update={"sources": self._source_override})
+        if not (self.paths.root / "output/phase0-canonical-inventory.json").is_file():
+            return {"skipped": True, "reason": "skill_not_verified"}
+        with closing(open_inventory(self.paths.root, config=config)) as reg, closing(WikiIndex(self.paths.root, reg)) as index:
+            index.ensure()
+            match = verified_skill_binding(reg, index, canonical_id)
+            if not match:
+                return {"skipped": True, "reason": "skill_not_verified"}
+            if content_sha256 is not None and content_sha256 != match["digest"]:
+                return {"skipped": True, "reason": "revision_mismatch"}
+            return self.memory.record(
+                match["canonical_id"], event=event, query=query,
+                content_sha256=match["digest"], note=note, tier=tier, outcome=outcome,
+            )
 
     def ingest_document(self, src_path: Path) -> dict:
         return DocumentIngestion(self.paths).ingest(Path(src_path))

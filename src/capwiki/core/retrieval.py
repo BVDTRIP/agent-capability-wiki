@@ -333,7 +333,8 @@ def route(
     excluded_identities = set()
     excluded_paths = set()
     for ex_name in excluded:
-        ex_res = registry.resolve([ex_name])[0]
+        exact_excluded = wiki_index.exact(ex_name) if wiki_index is not None and "::" in ex_name else None
+        ex_res = (exact_excluded or {}).get("resolution") or registry.resolve([ex_name])[0]
         ex_matches = list(ex_res.get("matches", []))
         if not ex_matches:
             ex_matches = list(aliases.get(normalized(ex_name), []))
@@ -510,3 +511,21 @@ def route_structured(
         wiki_index=wiki_index,
         dedup=dedup,
     )
+
+
+def verified_skill_binding(reg, index, skill, excluded=()):
+    result = route_structured(
+        reg, index.wiki / "entities/capabilities",
+        {"requested": [skill], "excluded": list(excluded), "discover_additional": False},
+        wiki_index=index, client_catalog=index.catalog,
+    )["requested"][0]
+    matches = result.get("matches", [])
+    if result.get("status") != "FOUND" or len(matches) != 1:
+        return None
+    match = matches[0]
+    cid = match.get("canonical_id")
+    exact = index.exact(cid) if cid else None
+    if not exact or (exact.get("resolution") or {}).get("status") != "FOUND":
+        return None
+    verified = exact["resolution"]["matches"][0]
+    return verified if verified["variant_id"] == match["variant_id"] else None

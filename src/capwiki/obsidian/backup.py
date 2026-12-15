@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from capwiki.config.paths import InstancePaths
+from capwiki.core.feedback import STAGE_FILES
 
 
 def _sha256_file(path: Path) -> str:
@@ -22,7 +23,8 @@ def create_backup(paths: InstancePaths) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     zip_path = paths.backups_dir / f"capwiki-backup-{stamp}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for item in (paths.config_file, paths.wiki_dir, paths.memory_dir, paths.data_dir, paths.raw_dir, paths.root / ".obsidian"):
+        feedback_files = tuple(paths.root / name for name in STAGE_FILES.values())
+        for item in (paths.config_file, paths.wiki_dir, paths.memory_dir, paths.data_dir, paths.raw_dir, paths.root / ".obsidian", *feedback_files):
             if item.is_file():
                 zf.write(item, arcname=item.relative_to(paths.root).as_posix())
             elif item.is_dir():

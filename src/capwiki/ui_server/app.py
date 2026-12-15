@@ -136,7 +136,7 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
     async def api_memory(request: Request) -> JSONResponse:
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        store = SkillMemoryStore(paths.usage_log)
+        store = SkillMemoryStore.for_instance(paths)
         entries = store._read_entries()
         return JSONResponse({"events_count": len(entries), "recent": entries[-20:]})
 
@@ -144,14 +144,16 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         body = await request.json()
-        store = SkillMemoryStore(paths.usage_log)
-        entry = store.record(
-            str(body["canonical_id"]),
-            event=body.get("event", "used"),
-            query=str(body.get("query", "")),
-            content_sha256=str(body.get("content_sha256", "")),
-        )
-        return JSONResponse(entry)
+        try:
+            entry = CapWikiEngine(paths).record_event(
+                str(body["canonical_id"]),
+                event=body.get("event", "used"),
+                query=str(body.get("query", "")),
+                content_sha256=str(body.get("content_sha256", "")),
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(entry, status_code=409 if entry.get("skipped") else 200)
 
     async def api_runtimes(request: Request) -> JSONResponse:
         if not _authorized(request):

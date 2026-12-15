@@ -88,3 +88,20 @@ def test_cli_init_doctor_backup_end_to_end(tmp_path: Path, capsys) -> None:
     assert cli_main(["--instance", str(inst), "backup"]) == 0
     b_out = capsys.readouterr().out.strip()
     assert Path(b_out).is_file()
+
+
+def test_backup_restores_original_feedback_ledger(tmp_path):
+    from capwiki.core.feedback import STAGE_FILES, record_usage_event, record_raw_feedback
+    from capwiki.memory.store import SkillMemoryStore
+
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    paths.ensure_dirs()
+    record_usage_event(paths.root, "skill::reef", "recommended", task="reef survey")
+    record_raw_feedback(paths.root, "diagnostic", "reef", "synthetic note")
+    SkillMemoryStore.for_instance(paths).record("skill::reef", event="outcome_positive", query="reef survey", content_sha256="revision")
+    archive = create_backup(paths)
+    restored = tmp_path / "restored"
+    restore_backup(archive, restored)
+    for stage in ("USAGE", "RAW"):
+        rel = STAGE_FILES[stage]
+        assert (restored / rel).read_bytes() == (paths.root / rel).read_bytes()

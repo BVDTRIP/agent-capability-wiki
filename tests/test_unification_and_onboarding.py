@@ -186,3 +186,37 @@ def test_read_skill_records_loaded_not_used_and_returns_observed_digest(tmp_path
         assert all(item["provenance"] != "MEM" for item in again)
         assert record_skill_feedback(cid, query="coastal reef mapping", content_sha256=digest)["outcome"] == "used"
         assert search_skills(query="coastal reef mapping", client="codex").structured_content["run"]["items"][0]["provenance"] == "MEM"
+
+
+def test_discovery_feedback_revision_contract(tmp_path, monkeypatch):
+    import hashlib
+    from capwiki.core.feedback import list_stage
+    from capwiki.config.settings import CapWikiConfig
+
+    monkeypatch.delenv("CAPABILITY_WIKI_NO_TELEMETRY", raising=False)
+    source = tmp_path / "home/.codex/skills/reef-map/SKILL.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("---\nname: reef-map\ndescription: coastal reef mapping\n---\n", encoding="utf-8")
+    paths = InstancePaths.resolve(tmp_path / "inst")
+    assert cli_main(["--instance", str(paths.root), "init", "--yes", "--home", str(tmp_path / "home")]) == 0
+    query = "coastal reef mapping"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    with patch("capwiki.mcp.server.VAULT", paths.root):
+        for requested in (None, ["reef-map"]):
+            run = search_skills(query=query, client="codex", requested=requested).structured_content["run"]
+            item = next(i for i in run["items"] if i["name"] == "reef-map")
+            assert run["query"] == query
+            assert item["contentSha256"] == digest
+            assert item["canonicalId"]
+        args = {"skill": item["canonicalId"], "content_sha256": digest, "query": query}
+        feedback = record_skill_feedback(**args, outcome="used")
+        assert feedback["content_sha256"] == digest
+        recalled = search_skills(query=query, client="codex").structured_content["run"]["items"][0]
+        assert recalled["provenance"] == "MEM" and recalled["contentSha256"] == digest
+        missing = search_skills(query="", requested=["no-such-fixture"], client="codex").structured_content["run"]["items"][0]
+        assert not missing.get("contentSha256")
+        source.write_text(source.read_text(encoding="utf-8") + "\nChanged", encoding="utf-8")
+        assert CapWikiEngine(paths).scan_and_sync()["scan_complete"]
+        before = list_stage(paths.root, "USAGE")
+        assert record_skill_feedback(**args, outcome="used")["skipped"]
+        assert list_stage(paths.root, "USAGE") == before

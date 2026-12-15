@@ -9,7 +9,8 @@ import { Text } from "@astryxdesign/core/Text";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral";
 import { SkillDiscoveryActivity } from "./components/SkillDiscoveryActivity";
-import type { SkillDiscoveryRun } from "./types/activity";
+import type { SkillDiscoveryRun, SkillItem } from "./types/activity";
+import { feedbackArguments, assertFeedbackRecorded, type FeedbackOutcome } from "./feedback";
 
 const FALLBACK_SCENARIOS: Record<string, { label: string; runs: SkillDiscoveryRun[] }> = {
   unified: {
@@ -114,30 +115,27 @@ export function App() {
     });
   }, []);
 
-  function handleFeedback(skill: string, outcome: "used" | "ignored", provenance: string) {
-    if (mcpRef.current) {
-      mcpRef.current
-        .callServerTool({
-          name: "record_skill_feedback",
-          arguments: { skill, outcome, tier: provenance.toLowerCase() },
-        })
-        .catch(() => {});
-    }
+  async function handleFeedback(run: SkillDiscoveryRun, item: SkillItem, outcome: FeedbackOutcome) {
+    const args = feedbackArguments(liveRuns, run, item, outcome);
+    if (!args || !mcpRef.current) throw new Error("Feedback non disponibile");
+    const result = await mcpRef.current.callServerTool({ name: "record_skill_feedback", arguments: args });
+    assertFeedbackRecorded(result, args);
   }
 
   const isLive = liveRuns.length > 0;
-  const runs = isLive ? liveRuns : FALLBACK_SCENARIOS[activeKey].runs;
+  const isPreview = window.parent === window;
+  const runs = isLive ? liveRuns : isPreview ? FALLBACK_SCENARIOS[activeKey].runs : [];
 
   return (
     <Theme theme={neutralTheme}>
       <Section padding={3}>
         <VStack gap={3}>
-          {!isLive && (
+          {!isLive && isPreview && (
             <>
               <VStack gap={1}>
-                <Heading level={2}>Skill Discovery — Unified Agent Activity</Heading>
+                <Heading level={2}>Skill Discovery — Anteprima dimostrativa</Heading>
                 <Text size="sm" color="secondary">
-                  Interfaccia unificata per Graphify Router e Skill Memory (@astryxdesign/core · ChatToolCalls).
+                  Dati dimostrativi, nessun feedback inviato.
                 </Text>
               </VStack>
               <HStack gap={2} wrap="wrap">
@@ -155,7 +153,8 @@ export function App() {
             </>
           )}
 
-          <SkillDiscoveryActivity runs={runs} onFeedback={handleFeedback} />
+          {!isLive && !isPreview && <Text size="sm" color="secondary">In attesa dei risultati della ricerca.</Text>}
+          <SkillDiscoveryActivity runs={runs} onFeedback={isLive ? handleFeedback : undefined} />
         </VStack>
       </Section>
     </Theme>

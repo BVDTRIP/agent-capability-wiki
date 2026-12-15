@@ -127,7 +127,8 @@ def normalize_router_payload(
             "description": _truncate(match0.get("description", "")),
             "reason": "Richiesta esplicita" if status == "FOUND" else f"Stato: {status or 'NOT_FOUND'}",
             "path": match0.get("path", ""),
-            "canonical_id": match0.get("canonical_id", ""),
+            "canonical_id": match0.get("canonical_id", "") if status == "FOUND" else "",
+            "content_sha256": match0.get("digest") if status == "FOUND" and len(req.get("matches", [])) == 1 else None,
             "content_diverged": False,
             "duplicate_namespaces": [],
         })
@@ -148,6 +149,7 @@ def normalize_router_payload(
             "reason": mem.get("reason") or "Recuperata dalla memoria di sessione",
             "path": mem.get("path", ""),
             "canonical_id": mem.get("canonical_id", ""),
+            "content_sha256": mem.get("content_sha256"),
         })
 
     # 3. Router recommendations
@@ -177,6 +179,7 @@ def normalize_router_payload(
             "reason": _honest_match_reason(rec, query, backend),
             "path": match0.get("path", ""),
             "canonical_id": rec.get("canonical_id", ""),
+            "content_sha256": match0.get("digest") if (rec.get("resolution") or {}).get("status") == "FOUND" and rec.get("kind") == "skill" else None,
             "content_diverged": bool(rec.get("content_diverged")),
             "duplicate_namespaces": list(rec.get("duplicate_namespaces") or []),
         })

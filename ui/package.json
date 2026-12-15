@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --experimental-strip-types --test tests/feedback.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173"
   },

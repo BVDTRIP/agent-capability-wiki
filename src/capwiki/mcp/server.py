@@ -201,7 +201,7 @@ def search_skills(
                 def validate(cid, digest):
                     match = verified_skill_binding(reg, index, cid, excluded or [])
                     if match and match["digest"] == digest:
-                        return {"name": match["name"], "canonical_id": cid, "path": match["path"]}
+                        return {"name": match["name"], "canonical_id": cid, "path": match["path"], "content_sha256": digest}
                     return None
 
                 memory_items = recall_memory_skills(VAULT, query, limit=memory_limit, validate=validate)
@@ -233,6 +233,7 @@ def search_skills(
                 "state": it["state"],
                 "reason": it.get("description") or it.get("reason", ""),
                 "canonicalId": it.get("canonical_id", ""),
+                "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
             }
             for it in activity["items"][:eff_limit]
         ],

@@ -17,6 +17,7 @@ export interface SkillItem {
   state: OperationalState;
   reason: string;
   canonicalId?: string;
+  contentSha256?: string | null;
 }
 
 export interface WorkflowStep {

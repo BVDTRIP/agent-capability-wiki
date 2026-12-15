@@ -405,6 +405,14 @@ def route(
                 result["matches"] = winners
                 result["status"] = "FOUND"
                 result["disambiguated_from"] = len(scored)
+        if wiki_index is not None and result.get("status") == "FOUND" and len(result.get("matches", [])) == 1:
+            match = result["matches"][0]
+            if match.get("variant_id") and not match.get("canonical_id"):
+                bindings = wiki_index.get(normalized(match["name"]), [])
+                ids = {binding["canonical_id"] for binding in bindings
+                       if binding.get("variant_id") == match["variant_id"] and binding.get("canonical_id")}
+                if len(ids) == 1:
+                    result["matches"] = [{**match, "canonical_id": ids.pop()}]
         requested.append(result)
     if discover_additional:
         ranking_limit = limit + len(excluded_keys)

@@ -107,3 +107,29 @@ def test_curation_uses_the_canonical_bytes_already_verified(tmp_path, monkeypatc
     card = (paths.capabilities_dir / "revision-fixture.md").read_text(encoding="utf-8")
     assert "Original text." in card
     assert "Changed text." not in card
+
+
+def test_explicit_mcp_discovery_returns_loadable_canonical_id(tmp_path, monkeypatch):
+    from capwiki.mcp import server
+    root = tmp_path / "synthetic"
+    root.mkdir()
+    source = root / "SKILL.md"
+    source.write_text(
+        "---\nname: tidal-gauge\ndescription: Calibrate tide gauges\n---\n# Workflow\nRead fixture.",
+        encoding="utf-8",
+    )
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    CapWikiConfig(sources=[SourceRoot(name="sample", path=str(root))]).save(paths.config_file)
+    assert CapWikiEngine(paths).scan_and_sync()["scan_complete"]
+    monkeypatch.setattr(server, "VAULT", paths.root)
+    monkeypatch.setenv("CAPABILITY_WIKI_NO_TELEMETRY", "1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    result = server.search_skills(query="calibrate tide gauges", requested=["tidal-gauge"], client="codex")
+    item = next(i for i in result.structured_content["run"]["items"] if i["name"] == "tidal-gauge")
+    manifest = json.loads((paths.root / "output/phase0-canonical-inventory.json").read_text(encoding="utf-8"))
+    expected = next(i["canonical_id"] for i in manifest["items"] if i["name"] == "tidal-gauge")
+    assert item["canonicalId"] == expected
+    loaded = server.read_skill(item["canonicalId"], client="codex")
+    assert not loaded.is_error
+    assert "Read fixture." in loaded.content[0].text

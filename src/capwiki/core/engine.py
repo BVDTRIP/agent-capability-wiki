@@ -4,16 +4,15 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
+from capwiki.core.document_ingestion import DocumentIngestion
 from capwiki.core.registry import Registry
 from capwiki.memory.store import MemoryEventType, SkillMemoryStore
 from capwiki.obsidian.lint import lint_vault
@@ -446,28 +445,13 @@ class CapWikiEngine:
         )
 
     def ingest_document(self, src_path: Path) -> dict:
-        """LLM Wiki ingestion: copy source to raw/, write structured card in wiki/sources/, append log."""
-        init_obsidian_vault(self.paths)
-        src_path = Path(src_path)
-        raw_bytes = src_path.read_bytes()
-        sha = _sha256_bytes(raw_bytes)
-        raw_dest = self.paths.raw_dir / src_path.name
-        shutil.copy2(src_path, raw_dest)
+        return DocumentIngestion(self.paths).ingest(Path(src_path))
 
-        sources_dir = self.paths.wiki_dir / "sources"
-        sources_dir.mkdir(parents=True, exist_ok=True)
-        slug = _slugify(src_path.stem)
-        card = sources_dir / f"{slug}.md"
-        text = raw_bytes.decode("utf-8", errors="replace")
-        preview = " ".join(line.strip() for line in text.splitlines()[:5] if line.strip())[:300]
-        card.write_text(
-            f"---\nsource_file: {json.dumps(src_path.name)}\nprovenance: extracted\ncontent_sha256: {json.dumps(sha)}\n---\n\n# {src_path.stem}\n\n{preview}\n",
-            encoding="utf-8",
-        )
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with (self.paths.wiki_dir / "log.md").open("a", encoding="utf-8") as fh:
-            fh.write(f"- [{stamp}] Ingested [[{slug}]] (sha256:{sha[:12]})\n")
-        return {"raw_path": str(raw_dest), "wiki_card": str(card), "sha256": sha}
+    def ingestion_status(self) -> dict:
+        return DocumentIngestion(self.paths).status()
+
+    def reconcile_ingestion(self) -> dict:
+        return DocumentIngestion(self.paths).reconcile()
 
     def doctor(self, *, home: Path | None = None) -> dict:
         lint = lint_vault(self.paths)
@@ -481,6 +465,7 @@ class CapWikiEngine:
             "status": "ok",
             "instance": str(self.paths.root),
             "lint": lint,
+            "ingestion": self.ingestion_status(),
             "runtimes_detected": runtimes,
             "semantic_provider_active": self.provider.name,
             "semantic_providers_available": available_providers,

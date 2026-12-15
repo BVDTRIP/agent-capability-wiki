@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     wiki_sub = p_wiki.add_subparsers(dest="wiki_action")
     p_ingest = wiki_sub.add_parser("ingest", help="Ingest a source document into raw/ and wiki/sources/")
     p_ingest.add_argument("file", help="Path to source document")
+    wiki_sub.add_parser("reconcile", help="Recover pending document versions from verified raw objects")
 
     p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
     p_doc.add_argument("--home", help="Override home directory")
@@ -123,6 +124,11 @@ def main(argv: list[str] | None = None) -> int:
         provs = [LexicalOnlyProvider(), LocalHashEmbedProvider(), FastEmbedProvider(), OllamaProvider()]
         print(json.dumps([{"name": p.name, "available": p.is_available()} for p in provs], indent=2))
         return 0
+
+    if args.command == "wiki" and args.wiki_action == "reconcile":
+        summary = CapWikiEngine(paths).reconcile_ingestion()
+        print(json.dumps(summary, indent=2))
+        return 1 if summary["pending_versions"] else 0
 
     if args.command == "wiki" and args.wiki_action == "ingest":
         engine = CapWikiEngine(paths)

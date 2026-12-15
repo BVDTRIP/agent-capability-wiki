@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,6 +50,12 @@ def main(argv: list[str] | None = None) -> int:
     p_ingest = wiki_sub.add_parser("ingest", help="Ingest a source document into raw/ and wiki/sources/")
     p_ingest.add_argument("file", help="Path to source document")
     wiki_sub.add_parser("reconcile", help="Recover pending document versions from verified raw objects")
+
+    p_prepare = wiki_sub.add_parser("prepare", help="Prepare a raw source using the original LLM Wiki helper")
+    p_prepare.add_argument("file")
+    p_query = wiki_sub.add_parser("query", help="Search the original LLM Wiki")
+    p_query.add_argument("query")
+    p_query.add_argument("--limit", type=int, default=10)
 
     p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
     p_doc.add_argument("--home", help="Override home directory")
@@ -124,6 +132,28 @@ def main(argv: list[str] | None = None) -> int:
         provs = [LexicalOnlyProvider(), LocalHashEmbedProvider(), FastEmbedProvider(), OllamaProvider()]
         print(json.dumps([{"name": p.name, "available": p.is_available()} for p in provs], indent=2))
         return 0
+
+    if args.command == "wiki" and args.wiki_action in {"prepare", "query"}:
+        from capwiki.core.native_retrieval import NATIVE, search
+        try:
+            if args.wiki_action == "query":
+                result = search(paths.root, args.query, args.limit)
+            else:
+                source = Path(args.file).resolve(strict=True)
+                if not source.is_file() or not source.is_relative_to(paths.raw_dir.resolve()):
+                    raise ValueError("Source must be inside this instance's raw directory")
+                completed = subprocess.run(
+                    [sys.executable, "-B", str(NATIVE.with_name("ingest_source.py")),
+                     "--vault", str(paths.root), "--source", str(source), "--json"],
+                    check=True, capture_output=True, encoding="utf-8", timeout=30,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                )
+                result = json.loads(completed.stdout)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     if args.command == "wiki" and args.wiki_action == "reconcile":
         summary = CapWikiEngine(paths).reconcile_ingestion()

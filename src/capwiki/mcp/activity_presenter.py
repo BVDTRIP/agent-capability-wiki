@@ -193,6 +193,7 @@ def normalize_router_payload(
             "state": state,
             "tier": _infer_tier(rec.get("canonical_id", "")),
             "description": desc,
+            "matched_domain": rec.get("matched_domain"),
             "reason": _honest_match_reason(rec, query, backend),
             "path": match0.get("path", ""),
             "canonical_id": rec.get("canonical_id", ""),

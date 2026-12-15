@@ -1,11 +1,13 @@
 from collections import defaultdict
 from contextlib import closing
 import json
+import re
 from pathlib import Path
 import sqlite3
 
 from capwiki.config.paths import InstancePaths
 from capwiki.core.client_inventory import resolve_resource
+from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates
 from capwiki.core.inventory import ROOTS
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
 from capwiki.core.phase0_inventory import CLIENT_TABLES, _norm_key, client_revision
@@ -20,6 +22,21 @@ AREAS = {
     "comparisons": "comparison",
     "synthesis": "synthesis",
 }
+
+SCHEMA_VERSION = "v3-porter-contextual"
+SEARCH_COLUMNS = ("name", "aliases", "summary", "when_to_use", "domains", "capabilities", "body", "carbon", "graph")
+SEARCH_DDL = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5("
+    "name, aliases, summary, when_to_use, domains, capabilities, body, carbon, graph, "
+    "tokenize = 'porter unicode61 remove_diacritics 2')"
+)
+
+
+def _sanitize_fts_terms(words):
+    return list(dict.fromkeys(
+        token for word in words if isinstance(word, str)
+        for token in re.findall(r"[^\W_]+", word.casefold()) if len(token) >= 2
+    ))
 
 
 def stamp(path):
@@ -64,7 +81,7 @@ class WikiIndex:
             self.bases = bases if bases is not None else [base.resolve() for _, base in ROOTS]
         self.db = sqlite3.connect(self.output / "phase0-retrieval.sqlite", timeout=30)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
+        self.db.executescript(f"""
             CREATE TABLE IF NOT EXISTS pages (
                 id INTEGER PRIMARY KEY, path TEXT UNIQUE, stamp TEXT NOT NULL,
                 canonical_id TEXT NOT NULL, kind TEXT NOT NULL, metadata TEXT NOT NULL
@@ -75,8 +92,26 @@ class WikiIndex:
             );
             CREATE INDEX IF NOT EXISTS aliases_page ON aliases(id);
             CREATE TABLE IF NOT EXISTS state (generation TEXT NOT NULL);
-            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(name, aliases, summary, body, carbon, graph);
+            {SEARCH_DDL};
         """)
+        self._ensure_search_schema()
+
+    def _ensure_search_schema(self):
+        def current():
+            columns = tuple(row[1] for row in self.db.execute("PRAGMA table_info(search)"))
+            ddl = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='search'").fetchone()
+            return columns == SEARCH_COLUMNS and ddl and "porter" in ddl[0].casefold()
+
+        if current():
+            return
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not current():
+                self.db.execute("DROP TABLE IF EXISTS search")
+                self.db.execute("DELETE FROM aliases")
+                self.db.execute("DELETE FROM pages")
+                self.db.execute("DELETE FROM state")
+                self.db.execute(SEARCH_DDL)
 
     def close(self):
         self.db.close()
@@ -88,6 +123,7 @@ class WikiIndex:
                          "carbon-semantic-index.json")
         ]
         stamps.extend(stamp(path) if path.is_file() else None for path in (self.overlay_path, self.graph_path))
+        stamps.append(SCHEMA_VERSION)
         return json.dumps(stamps)
 
     def ensure(self):
@@ -152,6 +188,8 @@ class WikiIndex:
                         fields = json.loads(old["metadata"])
                         body = self.db.execute("SELECT body FROM search WHERE rowid=?", (old["id"],)).fetchone()[0]
                         fields.pop("carbon_evidence", None)
+                        fields.pop("semantic_profile", None)
+                        fields.pop("base_semantic_profile", None)
                         error = None
                     else:
                         fields, body, error = _parse_frontmatter(path.read_text(encoding="utf-8-sig"))
@@ -202,14 +240,46 @@ class WikiIndex:
                             ov.get("domains"), ov.get("actions"), ov.get("objects"),
                         )
                         carbon = terms(carbon, ov_semantic)
+                    base_domains = fields.get("domains") if isinstance(fields.get("domains"), list) else []
+                    base_profile = build_semantic_profile(
+                        name=name, summary=str(fields.get("summary") or ""),
+                        domains=base_domains, aliases=aliases,
+                        when_to_use=fields.get("when_to_use") or "",
+                        when_not_to_use=fields.get("when_not_to_use") or "",
+                        capabilities=fields.get("capabilities") or "",
+                        source_path=str(item.get("source_path") or "") if item else "",
+                    )
+                    trusted = original if associated else {}
+                    enrichment = ov or {}
+                    extra_domains = [d for record in (trusted, enrichment)
+                                     for d in (record.get("domains") or []) if isinstance(d, str)
+                                     ] if all(isinstance(record.get("domains", []), list) for record in (trusted, enrichment)) else []
+                    fields["base_semantic_profile"] = base_profile
+                    fields["semantic_profile"] = build_semantic_profile(
+                        name=name, summary=str(fields.get("summary") or ""),
+                        domains=base_domains + extra_domains, aliases=fts_aliases,
+                        when_to_use=terms(fields.get("when_to_use"), trusted.get("when_to_use"),
+                                          trusted.get("intents"), enrichment.get("when_to_use"),
+                                          enrichment.get("actions"), enrichment.get("objects")),
+                        when_not_to_use=terms(fields.get("when_not_to_use"), trusted.get("when_not_to_use"),
+                                             enrichment.get("when_not_to_use")),
+                        capabilities=terms(fields.get("capabilities"), trusted.get("capabilities"),
+                                           enrichment.get("capabilities"), trusted.get("summary")),
+                        source_path=str(item.get("source_path") or "") if item else "",
+                    )
                     rowid = self.db.execute(
                         "INSERT INTO pages(path,stamp,canonical_id,kind,metadata) VALUES(?,?,?,?,?)",
                         (relative, revision, cid, page_kind, json.dumps(fields, default=str)),
                     ).lastrowid
-                    self.db.execute("INSERT INTO search(rowid,name,aliases,summary,body,carbon,graph) VALUES(?,?,?,?,?,?,?)", (
-                        rowid, name, terms(fts_aliases), terms(fields.get("summary"), fields.get("domains")),
-                        body, carbon, terms(*neighbors, original.get("graph_community") if associated else None),
-                    ))
+                    self.db.execute(
+                        "INSERT INTO search(rowid,name,aliases,summary,when_to_use,domains,capabilities,body,carbon,graph) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)", (
+                            rowid, name, terms(aliases), terms(fields.get("summary")),
+                            terms(fields.get("when_to_use")), terms(base_domains), terms(fields.get("capabilities")),
+                            body, terms(carbon, fts_aliases[len(aliases):]),
+                            terms(*neighbors, original.get("graph_community") if associated else None),
+                        )
+                    )
                     if page_kind == "skill":
                         self.db.executemany("INSERT INTO aliases VALUES(?,?)", (
                             (alias, rowid) for alias in {normalized(x) for x in aliases + [name]
@@ -320,6 +390,12 @@ class WikiIndex:
             result["knowledge_status"] = "SOURCE_VERIFIED"
             result["resolution"] = resolve_resource(f"{item['kind']}:{item['name']}", self.catalog)
         result["retrieval_status"] = "RETRIEVAL_READY"
+        if isinstance(fields.get("semantic_profile"), dict):
+            result["semantic_profile"] = fields["semantic_profile"]
+            result["base_semantic_profile"] = fields.get("base_semantic_profile", fields["semantic_profile"])
+        tier, active = self._candidate_activity(result)
+        result["client_tier"] = tier
+        result["is_active_in_prompt"] = active
         if fields.get("carbon_evidence"):
             result["carbon_evidence"] = fields["carbon_evidence"]
         return result
@@ -380,21 +456,41 @@ class WikiIndex:
         matches = (item.get("resolution") or {}).get("matches") or []
         return matches[0].get("digest") if matches and isinstance(matches[0], dict) else None
 
+    def _candidate_activity(self, item):
+        client = self.catalog.get("client") if isinstance(self.catalog, dict) else None
+        path = self._item_path(item)
+        tier = self._client_tier(item["canonical_id"], client, path)
+        if item.get("kind") != "skill":
+            return 6, False
+        # The configured public source policy is authoritative; never replace a verified
+        # binding using a name-only match from another namespace.
+        if self.registry.policy is not None and path:
+            root = self.registry.policy.matching_root(Path(path))
+            source = next((src for src, base in self.registry.policy.roots if root == base and src.enabled), None)
+            if source is not None:
+                active = source.tier in {"hot", "plugin"} and (not source.client or source.client == client)
+                return tier, active
+        return tier, bool(client in {"codex", "antigravity"} and tier in (0, 1, 2))
+
     def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True,
-               rank_candidates=None, candidate_allowed=None):
-        if not words or limit <= 0:
+               rank_candidates=None, candidate_allowed=None, query="", context=""):
+        if limit <= 0:
             return []
-        columns = ["name", "aliases", "summary", "body"]
+        task_ctx = classify_task_context(query or " ".join(words or []), context=context)
+        safe_words = _sanitize_fts_terms(list(words or []) + (task_ctx.expanded_terms if carbon else []))
+        if not safe_words:
+            return []
+        columns = ["name", "aliases", "summary", "when_to_use", "domains", "capabilities", "body"]
         if carbon:
             columns.append("carbon")
         if graph:
             columns.append("graph")
-        expression = "{" + " ".join(columns) + "} : (" + " OR ".join(f'"{word}"' for word in words) + ")"
+        expression = "{" + " ".join(columns) + "} : (" + " OR ".join(f'"{word}"' for word in safe_words) + ")"
         excluded = set(excluded)
         caller_client = self.catalog.get("client") if isinstance(self.catalog, dict) else None
-        fetch_cap = max(limit * 6, 50) if rank_candidates else max(limit * 6, 30) if (dedup or caller_client) else limit
+        fetch_cap = max(limit * 16, 80)
         cursor = self.db.execute("""
-            SELECT pages.*, bm25(search,10,6,3,0.3,?,?) AS score
+            SELECT pages.*, bm25(search,8,6,4,5,4.5,2.5,0.3,?,?) AS score
             FROM search JOIN pages ON pages.id=search.rowid
             WHERE search MATCH ? ORDER BY score, pages.canonical_id
         """, (int(carbon), 0.5 if graph else 0, expression))
@@ -403,17 +499,25 @@ class WikiIndex:
             result = self.evaluate(row)
             if (result is not None and normalized(result["name"]) not in excluded
                     and (candidate_allowed is None or candidate_allowed(result))):
-                results.append({**result, "score": row["score"]})
+                if not carbon and result.get("base_semantic_profile"):
+                    result["semantic_profile"] = result["base_semantic_profile"]
+                results.append({**result, "score": row["score"], "bm25_score": row["score"]})
                 if len(results) >= fetch_cap:
                     break
+        if carbon:
+            results = rerank_candidates(task_ctx, results)
         if rank_candidates is not None:
             results = rank_candidates(self, results, candidate_allowed, limit)
+        # Exposed metadata stays compact; semantic profiles are ranking internals.
+        for item in results:
+            item.pop("semantic_profile", None)
+            item.pop("base_semantic_profile", None)
         if not dedup:
             if caller_client:
                 results.sort(
                     key=lambda item: (
                         round(item["score"], 6),
-                        self._client_tier(item["canonical_id"], caller_client),
+                        bool(item.get("is_active_in_prompt", False)),
                         item["canonical_id"],
                     )
                 )
@@ -435,6 +539,8 @@ class WikiIndex:
                 )
             )
             winner = dict(group_items[0])
+            # Do not transfer a different revision's scores or identity to this binding.
+            best_score = winner["score"]
             if len(group_items) > 1:
                 others = [it["canonical_id"] for it in group_items[1:]]
                 digests = {d for d in (self._item_digest(it) for it in group_items) if d}
@@ -445,7 +551,7 @@ class WikiIndex:
         deduped.sort(
             key=lambda pair: (
                 round(pair[0], 6),
-                self._client_tier(pair[1]["canonical_id"], caller_client),
+                bool(pair[1].get("is_active_in_prompt", False)),
                 pair[1]["canonical_id"],
             )
         )

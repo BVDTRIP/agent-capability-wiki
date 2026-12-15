@@ -46,7 +46,8 @@ def _render_dashboard_html(token: str) -> str:
     </nav>
   </header>
   <div class="row">
-    <input id="q" placeholder="Search capabilities..." />
+    <input id="q" aria-label="Task" placeholder="Search capabilities..." />
+    <input id="context" aria-label="Optional context" placeholder="Optional technology stack..." />
     <button onclick="runSearch()">Search</button>
   </div>
   <pre id="out">Loading...</pre>
@@ -62,10 +63,11 @@ def _render_dashboard_html(token: str) -> str:
     }}
     async function runSearch() {{
       const query = document.getElementById("q").value;
+      const context = document.getElementById("context").value;
       const data = await api("/api/search", {{
         method: "POST",
         headers: {{ "Content-Type": "application/json" }},
-        body: JSON.stringify({{ query }})
+        body: JSON.stringify({{ query, context }})
       }});
       document.getElementById("out").textContent = JSON.stringify(data, null, 2);
     }}
@@ -116,13 +118,15 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
             for key in ("requested", "excluded")
         ):
             return JSONResponse({"error": "Invalid capability request"}, status_code=400)
+        if not isinstance(body.get("context", ""), str):
+            return JSONResponse({"error": "Invalid context"}, status_code=400)
         if body.get("scope", "task") not in ("task", "plan") or body.get("fusion", "rrf") not in ("rrf", "weighted_linear"):
             return JSONResponse({"error": "Invalid retrieval options"}, status_code=400)
         query = str(body.get("query", "")).strip()
         engine = CapWikiEngine(paths)
         return JSONResponse(engine.search(query, scope=body.get("scope", "task"), fusion=body.get("fusion", "rrf"),
                                           client=body.get("client", "generic"), requested=body.get("requested"),
-                                          excluded=body.get("excluded")))
+                                          excluded=body.get("excluded"), context=body.get("context", "")))
 
     async def api_sync(request: Request) -> JSONResponse:
         if not _authorized(request):

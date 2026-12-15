@@ -41,12 +41,26 @@ def main(argv: list[str] | None = None) -> int:
 
     p_search = sub.add_parser("search", help="Search capabilities using lexical/hybrid retrieval + memory")
     p_search.add_argument("query", help="Search query")
+    p_search.add_argument("--context", default="", help="Optional technology stack or domain hint")
     p_search.add_argument("--scope", choices=["task", "plan"], default="task")
     p_search.add_argument("--client", default="generic", choices=["generic", "codex", "antigravity", "cursor", "opencode", "claude_code", "gemini_cli"])
     p_search.add_argument("--requested", action="append", help="Explicit requested capability (repeatable)")
     p_search.add_argument("--excluded", action="append", help="Excluded capability (repeatable)")
     p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
     p_search.add_argument("--json", action="store_true", dest="as_json")
+
+    from capwiki.companion import CLIENTS, MODES
+    p_read = sub.add_parser("read-skill", help="Read verified skill instructions")
+    p_read.add_argument("identifier")
+    p_read.add_argument("--client", choices=CLIENTS, default="generic")
+    p_companion = sub.add_parser("companion", help="Open the desktop companion or run an operation")
+    p_companion.add_argument("mode", nargs="?", choices=[*MODES, "gui", "wiki", "guide", "skills"], default="gui")
+    p_companion.add_argument("query", nargs="?", default="")
+    p_companion.add_argument("--client", choices=CLIENTS, default="generic")
+    p_companion.add_argument("--context", default="")
+    p_companion.add_argument("--requested", action="append", default=[])
+    p_companion.add_argument("--excluded", action="append", default=[])
+    p_companion.add_argument("--json", action="store_true", dest="as_json")
 
     p_library = sub.add_parser("query-library", help="Search the synchronized skill catalogs")
     p_library.add_argument("query", nargs="+")
@@ -89,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mem = sub.add_parser("memory", help="Manage Skill Memory")
     p_mem.add_argument("action", choices=["stats", "export", "clear"])
     p_mem.add_argument("--dest", help="Export destination file")
+    p_mem.add_argument("--suggest-promotions", action="store_true", help="Include advisory usage statistics")
 
     p_int = sub.add_parser("integrate", help="Install or uninstall runtime MCP integration")
     p_int.add_argument("runtime", help="Target runtime name")
@@ -148,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "search":
         engine = CapWikiEngine(paths)
         res = engine.search(args.query, scope=args.scope, fusion=args.fusion, client=args.client,
-                            requested=args.requested, excluded=args.excluded)
+                            requested=args.requested, excluded=args.excluded, context=args.context)
         if args.as_json:
             print(json.dumps(res, indent=2))
         else:
@@ -156,6 +171,21 @@ def main(argv: list[str] | None = None) -> int:
             for item in res["items"]:
                 print(f"- {item['name']} ({item['score']}, {item['availability']}): {item['description']}")
         return 0
+
+    if args.command == "read-skill":
+        from capwiki.mcp import server
+        original = server.VAULT
+        try:
+            server.VAULT = paths.root
+            result = server.read_skill(args.identifier, client=args.client)
+        finally:
+            server.VAULT = original
+        print(result.model_dump_json(by_alias=True))
+        return 1 if result.is_error else 0
+
+    if args.command == "companion":
+        from capwiki.companion import run_companion
+        return run_companion(paths, args)
 
     if args.command == "query-library":
         from capwiki.core.query_library import query_library
@@ -278,7 +308,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "memory":
         store = SkillMemoryStore.for_instance(paths)
         if args.action == "stats":
-            print(json.dumps({"events": len(store._read_entries())}))
+            result = {"events": len(store._read_entries())}
+            if args.suggest_promotions:
+                from capwiki.core.feedback import advisory_report
+                result["advisory"] = advisory_report(paths.root)
+            print(json.dumps(result))
         elif args.action == "export":
             dest = Path(args.dest or (paths.backups_dir / "memory-export.jsonl"))
             print(store.export_memory(dest))

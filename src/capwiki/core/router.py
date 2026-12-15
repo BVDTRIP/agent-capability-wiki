@@ -40,6 +40,7 @@ def main():
     parser.add_argument("query", nargs="?", default=None)
     parser.add_argument("--request-json", help="Structured JSON contract payload")
     parser.add_argument("--request-file", help="Path to structured JSON contract payload")
+    parser.add_argument("--context", default="", help="Optional stack or domain context")
     parser.add_argument("--explicit", action="append")
     parser.add_argument("--exclude", action="append")
     parser.add_argument("--no-discover", action="store_true")
@@ -82,7 +83,7 @@ def main():
                 limit=args.limit,
                 native_vault=VAULT if args.native_wiki else None,
                 client_catalog=catalog,
-                dedup=not args.no_dedup,
+                dedup=not args.no_dedup, context=args.context,
             )
         else:
             result = route(
@@ -91,7 +92,7 @@ def main():
                 client_catalog=catalog,
                 excluded_names=args.exclude,
                 discover_additional=not args.no_discover,
-                dedup=not args.no_dedup,
+                dedup=not args.no_dedup, context=args.context,
             )
         attach_client_evidence(result, client, catalog, read_requested=args.read_requested)
         print(json.dumps(result, ensure_ascii=True, indent=2))

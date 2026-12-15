@@ -70,6 +70,10 @@ class InstancePaths:
         return self.data_dir / "skill-graph.json"
 
     @property
+    def graphify_file(self) -> Path:
+        return self.data_dir / "graphify-out" / "graph.json"
+
+    @property
     def graph_report_file(self) -> Path:
         return self.wiki_dir / "GRAPH_REPORT.md"
 

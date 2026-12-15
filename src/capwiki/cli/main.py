@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
@@ -42,6 +44,13 @@ def main(argv: list[str] | None = None) -> int:
     p_search.add_argument("--scope", choices=["task", "plan"], default="task")
     p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
     p_search.add_argument("--json", action="store_true", dest="as_json")
+
+    p_graph = sub.add_parser("graph", help="Navigate the synchronized skill graph")
+    graph_actions = p_graph.add_subparsers(dest="action", required=True)
+    graph_actions.add_parser("query").add_argument("query")
+    p_graph_path = graph_actions.add_parser("path")
+    p_graph_path.add_argument("source")
+    p_graph_path.add_argument("target")
 
     sub.add_parser("providers", help="Inspect available semantic providers")
 
@@ -127,6 +136,46 @@ def main(argv: list[str] | None = None) -> int:
             for item in res["items"]:
                 print(f"- {item['name']} ({item['score']}, {item['availability']}): {item['description']}")
         return 0
+
+    if args.command == "graph":
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.phase0_binding import current_revision
+
+        try:
+            snapshot = json.loads(paths.skill_graph_file.read_text(encoding="utf-8"))
+            if snapshot.get("navigation") != "graphify" or not paths.graphify_file.is_file():
+                raise ValueError("This instance has no Graphify graph. Run sync with Graphify installed.")
+            graph_text = paths.graphify_file.read_text(encoding="utf-8")
+            if hashlib.sha256(graph_text.encode("utf-8")).hexdigest() != snapshot.get("graphify_sha256"):
+                raise ValueError("Graph data and source snapshot differ. Run sync.")
+            registry = open_inventory(paths.root)
+            try:
+                policy = registry.policy
+                for item in snapshot["nodes"]:
+                    if "source_revision" not in item:
+                        continue
+                    source = item["source_file"]
+                    if (
+                        policy is None or policy.status(source) != "available"
+                        or not current_revision(source, item["source_revision"])
+                    ):
+                        raise ValueError("Graph source authorization or revision changed. Run sync.")
+            finally:
+                registry.close()
+            operands = [args.query] if args.action == "query" else [args.source, args.target]
+            if any(value.startswith("-") for value in operands):
+                raise ValueError("Graph operands must not start with a dash.")
+            with TemporaryDirectory(prefix=".graph-query-", dir=paths.graphify_file.parent) as temp:
+                graph = Path(temp) / "graph.json"
+                graph.write_text(graph_text, encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-B", "-m", "graphify", args.action, *operands,
+                     "--graph", str(graph)],
+                    cwd=paths.root, check=False, timeout=30,
+                ).returncode
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     if args.command == "providers":
         provs = [LexicalOnlyProvider(), LocalHashEmbedProvider(), FastEmbedProvider(), OllamaProvider()]

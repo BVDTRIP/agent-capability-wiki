@@ -279,6 +279,7 @@ class CapWikiEngine:
             overlay_path=self.paths.overlay_file,
             graph_path=self.paths.skill_graph_file,
             report_path=self.paths.graph_report_file,
+            graphify_path=self.paths.graphify_file,
         )
 
         return {

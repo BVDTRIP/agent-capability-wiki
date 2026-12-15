@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from capwiki.config.paths import InstancePaths
 from capwiki.core.client_inventory import resolve_resource
 from capwiki.core.inventory import ROOTS
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
@@ -45,12 +46,12 @@ class WikiIndex:
         self.registry = registry
         self.client_sources = {}
         self.catalog = catalog
-        if overlay_path is not None:
-            self.overlay_path = Path(overlay_path)
-        elif (self.output / "active-skill-semantic-overlay.json").is_file():
+        layout = InstancePaths(self.vault)
+        self.overlay_path = Path(overlay_path) if overlay_path is not None else layout.overlay_file
+        if overlay_path is None and not self.overlay_path.is_file():
             self.overlay_path = self.output / "active-skill-semantic-overlay.json"
-        else:
-            self.overlay_path = None
+        self.allow_legacy_overlay = overlay_path is not None or self.overlay_path.parent == self.output
+        self.graph_path = layout.skill_graph_file
         self.inventory_path = self.output / "phase0-canonical-inventory.json"
         self.inventory_stamp = stamp(self.inventory_path) if self.inventory_path.is_file() else None
         self.inventory = CanonicalInventory(self.inventory_path)
@@ -85,7 +86,7 @@ class WikiIndex:
             for name in ("phase0-canonical-inventory.json", "phase0-carbon-reconciliation.json",
                          "carbon-semantic-index.json")
         ]
-        stamps.append(stamp(self.overlay_path) if self.overlay_path and self.overlay_path.is_file() else None)
+        stamps.extend(stamp(path) if path.is_file() else None for path in (self.overlay_path, self.graph_path))
         return json.dumps(stamps)
 
     def ensure(self):
@@ -99,14 +100,36 @@ class WikiIndex:
             raise RuntimeError("Canonical inventory changed before indexing")
         raw = read_json(self.output / "carbon-semantic-index.json")
         reconciled = read_json(self.output / "phase0-carbon-reconciliation.json").get("matched_valid", {})
-        overlay_by_key = {}
-        if self.overlay_path and self.overlay_path.is_file():
-            for rec in read_json(self.overlay_path).get("skills", []):
-                if isinstance(rec, dict) and isinstance(rec.get("name"), str):
-                    overlay_by_key[normalized(rec["name"])] = rec
+        overlay_by_id = {}
+        legacy_overlay = {}
         targets = defaultdict(list)
         for cid, item in self.inventory.items.items():
             targets[item["key"]].append(cid)
+        for record in read_json(self.overlay_path).get("skills", []):
+            if not isinstance(record, dict):
+                continue
+            cid = record.get("canonical_skill_id")
+            if isinstance(cid, str):
+                item = self.inventory.items.get(cid)
+                if item and record.get("sha256") == item["digest"]:
+                    overlay_by_id[cid] = record
+            elif self.allow_legacy_overlay and isinstance(record.get("name"), str):
+                key = normalized(record["name"])
+                if len(targets[key]) == 1:
+                    legacy_overlay[targets[key][0]] = record
+
+        graph = read_json(self.graph_path)
+        graph_nodes = {
+            node["id"] for node in graph.get("nodes", [])
+            if node["id"] in self.inventory.items
+            and node.get("source_revision") == self.inventory.items[node["id"]]["digest"]
+        }
+        graph_neighbors = defaultdict(set)
+        for edge in graph.get("edges", []):
+            source, target = edge["source"], edge["target"]
+            if source in graph_nodes and target in graph_nodes and source != target:
+                graph_neighbors[source].add(target)
+                graph_neighbors[target].add(source)
         diagnostics = []
         changed = 0
         with self.db:
@@ -148,7 +171,7 @@ class WikiIndex:
                     carbon = terms(*(original.get(key) for key in
                                     ("summary", "capabilities", "when_to_use", "domains", "aliases",
                                      "intents", "prerequisites", "dependencies", "examples"))) if associated else ""
-                    neighbors = []
+                    neighbors = sorted(graph_neighbors.get(cid, ()))[:12]
                     if associated:
                         for label in original.get("graph_neighbors", []):
                             if not isinstance(label, str):
@@ -167,9 +190,7 @@ class WikiIndex:
                     aliases = fields.get("aliases")
                     aliases = aliases if isinstance(aliases, list) else []
                     aliases = aliases + (item.get("aliases", []) if item else [])
-                    ov = overlay_by_key.get(normalized(name)) if page_kind == "skill" else None
-                    if ov is None and item and page_kind == "skill":
-                        ov = overlay_by_key.get(normalized(item["name"]))
+                    ov = (overlay_by_id.get(cid) or legacy_overlay.get(cid)) if page_kind == "skill" else None
                     fts_aliases = aliases + ([a for a in ov.get("aliases", []) if isinstance(a, str) and a.strip()] if ov else [])
                     if ov:
                         ov_semantic = terms(
@@ -183,7 +204,7 @@ class WikiIndex:
                     ).lastrowid
                     self.db.execute("INSERT INTO search(rowid,name,aliases,summary,body,carbon,graph) VALUES(?,?,?,?,?,?,?)", (
                         rowid, name, terms(fts_aliases), terms(fields.get("summary"), fields.get("domains")),
-                        body, carbon, terms(*neighbors, original.get("graph_community")) if associated else "",
+                        body, carbon, terms(*neighbors, original.get("graph_community") if associated else None),
                     ))
                     if page_kind == "skill":
                         self.db.executemany("INSERT INTO aliases VALUES(?,?)", (

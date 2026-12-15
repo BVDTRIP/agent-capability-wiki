@@ -197,3 +197,34 @@ def test_hook_scripts_handle_original_runtime_payloads(tmp_path):
     assert activated["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
     assert "CODEX" in activated["hookSpecificOutput"]["additionalContext"]
     assert execute("codex", {"user_prompt": "mention graphify-router"}) == {}
+
+def test_graphify_navigation_uses_the_authorized_snapshot(tmp_path, capfd):
+    import sys
+
+    home = tmp_path / "resources"
+    for name in ("crane-map", "stork-path"):
+        _write_novel_skill(home, name, f"Navigate a synthetic wetland graph for {name}", "See @stork-path.")
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    config = CapWikiConfig(sources=[SourceRoot(name="sample", path=str(home))])
+    config.save(paths.config_file)
+    assert CapWikiEngine(paths).scan_and_sync()["scan_complete"]
+    extraction = json.loads(paths.skill_graph_file.read_text(encoding="utf-8"))
+    if not ((3, 11, 5) <= sys.version_info[:3] < (3, 15, 0)):
+        assert extraction["navigation"] == "unavailable"
+        return
+    assert extraction["navigation"] == "graphify"
+    graph = json.loads(paths.graphify_file.read_text(encoding="utf-8"))
+    assert any(node["id"] == "skill::crane-map" for node in graph["nodes"])
+    assert paths.graphify_file.with_name(".graphify_labels.json").is_file()
+    prefix = ["--instance", str(paths.root), "graph"]
+    assert cli_main(prefix + ["path", "crane-map", "stork-path"]) == 0
+    assert "stork-path" in capfd.readouterr().out
+    native_bytes = paths.graphify_file.read_bytes()
+    paths.graphify_file.write_text("{}", encoding="utf-8")
+    assert cli_main(prefix + ["query", "wetland"]) == 1
+    assert "source snapshot differ" in capfd.readouterr().err
+    paths.graphify_file.write_bytes(native_bytes)
+    config.sources[0].enabled = False
+    config.save(paths.config_file)
+    assert cli_main(prefix + ["query", "wetland"]) == 1
+    assert "authorization or revision changed" in capfd.readouterr().err

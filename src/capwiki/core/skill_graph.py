@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import defaultdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from capwiki.adapters.runtimes import _atomic_write_text
@@ -140,6 +142,7 @@ def build_skill_graph(
     overlay_path: Path,
     graph_path: Path,
     report_path: Path,
+    graphify_path: Path,
 ) -> dict[str, Any]:
     """Publish Graphify extraction over the authorized canonical skill snapshot."""
     overlay_by_id = {entry["canonical_skill_id"]: entry for entry in overlay["skills"]}
@@ -152,6 +155,7 @@ def build_skill_graph(
             "name": skill["name"],
             "slug": _slug(skill["name"]),
             "source_file": skill["source_path"],
+            "source_revision": skill["sha256"],
             "raw_text_lower": skill["content"].lower(),
             "tier": skill["tier"],
             "domains": metadata["domains"],
@@ -164,9 +168,75 @@ def build_skill_graph(
         "nodes_count": len(extraction["nodes"]),
         "edges_count": len(extraction["edges"]),
     }
+    inputs_by_id = {entry["node_id"]: entry for entry in inputs}
+    for node in graph["nodes"]:
+        if node["id"] in inputs_by_id:
+            node["source_revision"] = inputs_by_id[node["id"]]["source_revision"]
+    report = f"# Skill graph extraction\n\n- Nodes: {graph['nodes_count']}\n- Edges: {graph['edges_count']}\n"
+    try:
+        from graphify.build import build_from_json
+    except ModuleNotFoundError as exc:
+        if exc.name != "graphify":
+            raise
+        graph["navigation"] = "unavailable"
+    else:
+        source_root = graph_path.parent.parent
+        native_input = {
+            **extraction,
+            "edges": [
+                {**edge, "source_file": inputs_by_id[edge["source"]]["source_file"]}
+                for edge in extraction["edges"]
+            ],
+        }
+        native_graph = build_from_json(native_input, root=str(source_root), directed=False)
+        report, digest = _publish_graphify(native_graph, source_root, inputs, graphify_path)
+        graph["navigation"] = "graphify"
+        graph["graphify_sha256"] = digest
     _atomic_write_text(graph_path, json.dumps(graph, indent=2, ensure_ascii=False) + "\n")
-    _atomic_write_text(
-        report_path,
-        f"# Skill graph extraction\n\n- Nodes: {graph['nodes_count']}\n- Edges: {graph['edges_count']}\n",
-    )
+    _atomic_write_text(report_path, report)
     return graph
+
+
+def _publish_graphify(native_graph, root: Path, skills: list[dict[str, Any]], graph_path: Path) -> tuple[str, str]:
+    from graphify.analyze import god_nodes, suggest_questions, surprising_connections
+    from graphify.cluster import cluster, score_all
+    from graphify.export import to_json
+    from graphify.report import generate
+
+    communities = cluster(native_graph) if native_graph else {}
+    labels = {}
+    for community, ids in communities.items():
+        domains = [
+            str(native_graph.nodes[nid].get("label", "")).removeprefix("Domain: ")
+            for nid in ids if nid.startswith("domain__")
+        ]
+        if domains:
+            labels[community] = " / ".join(domains[:2]).title()
+        else:
+            labels[community] = f"Cluster {community}: " + ", ".join(
+                str(native_graph.nodes[nid].get("label", nid)) for nid in ids[:2]
+            )
+    detection = {
+        "total_files": len(skills),
+        "total_words": sum(len(skill["raw_text_lower"].split()) for skill in skills),
+        "files": {"document": [skill["source_file"] for skill in skills]},
+    }
+    questions = suggest_questions(native_graph, communities, labels)
+    report = generate(
+        native_graph, communities, score_all(native_graph, communities), labels,
+        god_nodes(native_graph), surprising_connections(native_graph, communities),
+        detection, {"input": 0, "output": 0}, str(root), suggested_questions=questions,
+    )
+    graph_path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".graphify-", dir=graph_path.parent) as staged:
+        candidate = Path(staged) / "graph.json"
+        if not to_json(native_graph, communities, str(candidate), community_labels=labels, force=True):
+            raise RuntimeError("Graphify did not export the authorized graph snapshot")
+        graph_text = candidate.read_text(encoding="utf-8")
+        _atomic_write_text(graph_path, graph_text)
+    digest = hashlib.sha256(graph_text.encode("utf-8")).hexdigest()
+    _atomic_write_text(
+        graph_path.with_name(".graphify_labels.json"),
+        json.dumps(labels, indent=2, ensure_ascii=False) + "\n",
+    )
+    return report, digest

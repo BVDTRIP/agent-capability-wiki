@@ -4,15 +4,19 @@ Universal capability discovery, Obsidian-compatible knowledge wiki, hybrid lexic
 
 ## Installation
 
+Install directly from GitHub via `uv`:
+
 ```bash
-uv tool install capwiki
+uv tool install git+https://github.com/BVDTRIP/agent-capability-wiki.git
 ```
 
 With optional local ONNX embeddings (`fastembed` + `numpy`):
 
 ```bash
-uv tool install "capwiki[semantic]"
+uv tool install "capwiki[semantic] @ git+https://github.com/BVDTRIP/agent-capability-wiki.git"
 ```
+
+*(PyPI publication for `capwiki` is pending.)*
 
 ## Quickstart
 

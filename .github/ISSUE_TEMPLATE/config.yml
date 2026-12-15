@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private vulnerability report
+    url: https://github.com/BVDTRIP/agent-capability-wiki/security/advisories/new
+    about: Report security issues privately. Do not include secrets or private inventories in public issues.

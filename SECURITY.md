@@ -1,11 +1,16 @@
 # Security Policy
 
-## Threat Model
+## Supported versions
 
-- **Untrusted Skills & Vault Content:** Indexed `SKILL.md` files and external documentation are treated as untrusted data. CapWiki enforces path confinement (`is_relative_to`) on `read_skill` and `read_skill_resource`, blocks binary/oversized reads (`>100 KB`), and never auto-executes discovered scripts or hooks.
-- **Localhost Dashboard (`capwiki ui`):** Binds strictly to `127.0.0.1`, requires a per-session random `X-CapWiki-Token` header on all `/api/*` endpoints, and confines `/api/wiki/{slug}` reads to the instance wiki directory.
-- **Remote Semantic Providers:** Disabled by default (`remote_consent_granted = false`); API keys are read from environment variables and never persisted in config files.
+Security fixes target the current default branch. The project is in early development; no long-term support guarantee is provided for older snapshots.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Open a private security advisory on GitHub or contact the maintainers directly with reproduction details. Do not disclose vulnerabilities publicly until a fix is released.
+Use [private vulnerability reporting](https://github.com/BVDTRIP/agent-capability-wiki/security/advisories/new). Include the affected commit or version, impact, and a minimal sanitized reproduction. Do not post credentials, private vault content, or exploit details in public issues. Coordinate disclosure with the maintainers.
+
+## Threat model
+
+- **Untrusted skills and vault content:** Treat indexed instructions and external documents as untrusted data. Skill reads are bounded and path-confined; binary content is rejected and oversized text is truncated. Discovery does not automatically execute skill scripts.
+- **Local dashboard:** Binds to localhost and requires a per-session token for API requests. Localhost is not a substitute for OS-level access controls.
+- **Remote providers:** Remote enrichment and semantic services require the applicable configuration and consent. Keep credentials in environment variables rather than repository files.
+- **Supply chain:** Dependency alerts, security updates, dependency review, CodeQL scanning, and secret scanning support repository maintenance. Passing checks does not prove that the application or its dependencies are free of vulnerabilities.

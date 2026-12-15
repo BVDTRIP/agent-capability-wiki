@@ -106,7 +106,7 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str, str | Non
     raw_yaml = "\n".join(lines[1:end_idx])
     body = "\n".join(lines[end_idx + 1 :])
     try:
-        parsed = yaml.safe_load(raw_yaml)
+        parsed = yaml.load(raw_yaml, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError as exc:
         return None, body, f"yaml error: {exc}"
     if not isinstance(parsed, dict):

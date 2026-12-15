@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=not args.apply,
             )
         print(json.dumps(res, indent=2))
-        return 0
+        return 1 if res.get("reason") in {"ownership_conflict", "ownership_unverified"} else 0
 
     if args.command == "ui":
         serve_ui(paths, port=args.port)

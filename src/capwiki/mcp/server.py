@@ -23,7 +23,7 @@ from capwiki.config.paths import InstancePaths
 from capwiki.mcp.activity_presenter import normalize_router_payload, render_markdown
 from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
 from capwiki.core.feedback import recall_memory_skills, record_usage_event
-from capwiki.core.inventory import ensure_fresh_inventory
+from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.registry import Registry
 from capwiki.core.retrieval import _match_tier, route_structured
 from capwiki.core.wiki_index import WikiIndex
@@ -174,7 +174,7 @@ def search_skills(
         )
 
     ensure_fresh_inventory(VAULT)
-    reg = Registry(VAULT / "output/inventory.sqlite")
+    reg = open_inventory(VAULT)
     try:
         catalog = (
             load_codex_catalog(Path.home() / ".codex/config.toml")
@@ -244,7 +244,7 @@ def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] |
         return None, "", f"Invalid skill identifier (path traversal blocked): {identifier!r}"
 
     ensure_fresh_inventory(VAULT)
-    reg = Registry(VAULT / "output/inventory.sqlite")
+    reg = open_inventory(VAULT)
     match = None
     canonical_id = ""
     try:

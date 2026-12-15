@@ -161,8 +161,10 @@ def recommendations(registry, documents, query, limit):
     try:
         # Keep the fields separate so the curated knowledge can be ablated.
         connection.execute("CREATE VIRTUAL TABLE search USING fts5(name, description, summary, page UNINDEXED)")
-        rows = registry.db.execute("SELECT DISTINCT name, description FROM skills")
-        connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", (tuple(row) for row in rows))
+        rows = registry.db.execute("SELECT name, description, path FROM skills")
+        records = {(row["name"], row["description"]) for row in rows
+                   if registry.available_path(row["path"])}
+        connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", sorted(records))
         connection.executemany(
             "INSERT INTO search VALUES (?, ?, ?, ?)",
             ((row["name"], row["description"], summary, page) for row, summary, page, _ in documents.values()),

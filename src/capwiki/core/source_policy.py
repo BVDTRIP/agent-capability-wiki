@@ -21,10 +21,11 @@ def is_reparse_point(path: Path) -> bool:
 
 
 class SourcePolicy:
-    def __init__(self, sources: list[SourceRoot], exclusions: list[str]) -> None:
+    def __init__(self, sources: list[SourceRoot], exclusions: list[str], *, allow_authorized_links: bool = False) -> None:
         self.roots = [(source, absolute_path(source.path)) for source in sources]
         self.patterns = [os.path.normcase(pattern).replace("\\", "/") for pattern in exclusions if pattern]
         self._root_status: dict[Path, str] = {}
+        self.allow_authorized_links = allow_authorized_links
 
     def _excluded(self, path: Path, root: Path) -> bool:
         candidates = []
@@ -56,8 +57,12 @@ class SourcePolicy:
     def root_status(self, root: Path) -> str:
         if root not in self._root_status:
             try:
-                # Reject a redirected root rather than implicitly authorizing its target.
-                if is_reparse_point(root) or root.resolve(strict=True) != root:
+                resolved = root.resolve(strict=True)
+                redirected = is_reparse_point(root) or resolved != root
+                if redirected and not (
+                    self.allow_authorized_links and resolved != root
+                    and self.matching_root(resolved) is not None
+                ):
                     state = "unsafe"
                 else:
                     state = "available" if root.is_dir() else "unavailable"
@@ -80,9 +85,13 @@ class SourcePolicy:
             part = root
             for name in path.relative_to(root).parts:
                 part = part / name
-                if is_reparse_point(part):
+                if is_reparse_point(part) and not self.allow_authorized_links:
                     return "unsafe"
-            if not path.resolve(strict=True).is_relative_to(root):
+            resolved = path.resolve(strict=True)
+            if self.allow_authorized_links:
+                if self.matching_root(resolved) is None:
+                    return "unsafe"
+            elif not resolved.is_relative_to(root):
                 return "unsafe"
         except (OSError, RuntimeError):
             return "unavailable"

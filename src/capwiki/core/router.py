@@ -5,7 +5,7 @@ from pathlib import Path
 from capwiki.config.paths import InstancePaths
 from capwiki.core.client_adapters import inspect_file, read_instructions
 from capwiki.core.client_inventory import codex_skill_enablement, load_antigravity_catalog, load_codex_catalog
-from capwiki.core.inventory import ensure_fresh_inventory
+from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.registry import Registry
 from capwiki.core.retrieval import route, route_structured
 
@@ -67,7 +67,7 @@ def main():
         ensure_fresh_inventory(VAULT)
     if not inventory.is_file():
         parser.error("inventory missing. Run python -m capwiki.core.inventory first.")
-    registry = Registry(inventory)
+    registry = open_inventory(VAULT)
     try:
         wiki = None if args.inventory_only else VAULT / "wiki/entities/capabilities"
         if client == "codex":

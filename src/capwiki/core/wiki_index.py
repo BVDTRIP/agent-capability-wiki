@@ -54,7 +54,12 @@ class WikiIndex:
         self.inventory_path = self.output / "phase0-canonical-inventory.json"
         self.inventory_stamp = stamp(self.inventory_path) if self.inventory_path.is_file() else None
         self.inventory = CanonicalInventory(self.inventory_path)
-        self.bases = getattr(registry, "_authorized_bases", None) or [base.resolve() for _, base in ROOTS]
+        if registry.policy is not None:
+            self.bases = [base.resolve() for source, base in registry.policy.roots
+                          if source.enabled and registry.policy.root_status(base) == "available"]
+        else:
+            bases = getattr(registry, "_authorized_bases", None)
+            self.bases = bases if bases is not None else [base.resolve() for _, base in ROOTS]
         self.db = sqlite3.connect(self.output / "phase0-retrieval.sqlite", timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -211,6 +216,7 @@ class WikiIndex:
             row for row in self.inventory.skill_matches(self.registry, fields)
             if _is_within_authorized(Path(row["path"]), self.bases)
             and _is_within_authorized(Path(fields["source_path"]), self.bases)
+            and self.registry.available_path(fields["source_path"])
             and current_revision(row["path"], fields["source_revision"])
         ]
 
@@ -274,7 +280,7 @@ class WikiIndex:
                     "SELECT 1 FROM diagnostics WHERE cause='YAML_MISSING' AND path=? LIMIT 1",
                     (str(source),),
                 ).fetchone()
-                if not diagnosed or not _is_within_authorized(source, self.bases):
+                if not diagnosed or not _is_within_authorized(source, self.bases) or not self.registry.available_path(source):
                     return None
                 if not current_revision(source, item["digest"]):
                     return None

@@ -28,7 +28,7 @@ Baseline: 9242045; local 98 passed / 6 skipped. Six CI jobs on that commit repor
 |---|---|---|
 | W2.01 | P0.2: explicit shared backend selection; new/legacy/both inventories; reversible migration preserving Wiki, memory, config, capabilities; never delete legacy to activate | OPEN |
 | W2.02 | P1.1: reuse Registry/catalog/scanners, robust YAML, canonical IDs, homonyms, dedup, provenance, runtime enablement, multi-capability discovery, cold/catalog sources, filesystem boundaries | OPEN |
-| W2.03 | Graphify Router and semantic enrichment/skill graph, original structured request/exclusion/abstention/promotion behavior and parity | OPEN |
+| W2.03 | Graphify Router and semantic enrichment/skill graph, original structured request/exclusion/abstention/promotion behavior and parity | PARTIAL — original offline extractor and local LLM prompt/merge recovered. Original graph extraction recovered. Graphify clustering, Carbon batch enrichment and original router integration remain open |
 | W2.04 | Embedding identity (provider, model/version, dimension, preprocessing, SHA, capability), validity/cardinality, index state, incompatible/stale/revoked vectors and provider failures | OPEN |
 | W2.05 | Retrieval: ranked BM25 before limit (>50 candidates), runtime compatibility, explicit IDs, exclusions over memory/semantic, abstention, context and irrelevant semantic neighbors; compare original router | PARTIAL: test_bm25_ordering.py and canonical exact exclusion/request guard; runtime/context/original parity still open |
 
@@ -45,7 +45,8 @@ Baseline: 9242045; local 98 passed / 6 skipped. Six CI jobs on that commit repor
 | ID | Requirement / acceptance evidence | Status |
 |---|---|---|
 | W4.01 | P1.2: guided provider setup, consent, authorized source choices, integration activation, autonomous onboarding | OPEN |
-| W4.02 | Native Antigravity and Codex hooks (official contracts, isolated real runtime), skill wrapper, other supported runtimes | OPEN |
+| W4.02 | Native Antigravity and Codex hooks (official contracts, isolated real runtime), skill wrapper, other supported runtimes | PARTIAL — isolated subprocess tests verify native payload fields and responses. Codex dispatch verified in an isolated session with a loopback model endpoint. Antigravity dispatch and installer ownership remain open |
+| W4.04 | Zero-to-ecosystem autonomous construction: empty install with novel user skills builds inventory, Wiki, Skill Graph, Semantic Overlay, embeddings/indices, memory, Obsidian vault, integrations & hooks, and updates incrementally on add/modify/remove without personal artifacts | PARTIAL — synthetic add/change/remove verified on the Registry-derived snapshot. Original graph routing, live semantic provider and native runtime activation remain open |
 | W4.03 | Incremental/automatic updates, triggers, maintenance, diagnostics and repair | OPEN |
 
 ## Wave 5 — validation and release
@@ -55,7 +56,7 @@ Baseline: 9242045; local 98 passed / 6 skipped. Six CI jobs on that commit repor
 | W5.01 | P1.4: exact original benchmark dataset/queries/oracles, original vs lexical vs semantic vs hybrid vs memory, no private publication; quality and latency, no test leakage | OPEN |
 | W5.02 | Complete capability-level parity matrix for Graphify Router, Capability Wiki, LLM Wiki, Obsidian, Skill Discovery, Skill Memory, automation | OPEN |
 | W5.03 | P1.5: actual MCP stdio tool discovery/calls/read/feedback, UI feedback, isolated real Antigravity/Codex, migration and upgrade/uninstall/restore | OPEN |
-| W5.04 | Six skips: four live legacy inventory, one external legacy CLI, one workflows inventory; replace with representative reproducible tests or justify | OPEN |
+| W5.04 | Seven skips on Windows — four live legacy inventory cases, one external legacy CLI, one workflows inventory and one file-symlink privilege check | OPEN |
 | W5.05 | Package/wheel installation, full three-OS x two-Python CI, security/privacy/licensing audit, independent spec/quality review | OPEN |
 | W5.06 | Final evidence: complete parity, file/commit references, negative tests, benchmarks, agentic trace, simulated migration, six CI job statuses, residual limitations, reversible update strategy, merge recommendation | OPEN |
 
@@ -81,3 +82,36 @@ Inspect call sites and Registry before deciding shared state model. Establish so
 - Preservation-first Wave 1 slice: original Registry and inventory refresh now accept configured roots/catalogs and exclusions (including explicitly empty policy); caller-provided roots are forwarded rather than silently replaced by defaults. The original scan and catalog ingestion publish in one SQLite transaction. Catalog entries cannot confer access to external files. Read-side policy guards original Registry, recommendation candidates and WikiIndex bindings; authorized links retain original mirror semantics. Nested file changes trigger the original scanner's incremental metadata reuse, now guarded by content hash rather than mtime/size alone. The six old skips remain open. Evidence: tests/test_portable_original_inventory.py (8 cases, 7 reproduced failures including a same-stat content mutation; authorized-link case passed as characterization); full isolated suite 125 passed, 6 skipped. No original runtime code executed against the operational instance. Remaining: automatic canonical queue/graph rebuild, default facade consolidation, concurrency across publication layers, source lifecycle/history and installer.
 
 - Original LLM Wiki recovery (Wave 0/3 slice): recovered 53 installed plugin files (42 exact normalized upstream matches, 11 reviewed installed-version/agent/command metadata differences), MIT LICENSE and per-file SHA-256 manifest pinned to alirezarezvani/claude-skills@40b19f35dbeb989f87fae219f700cbc7af635a61. Native scripts unmodified. Native retrieval now resolves bundled helper independent of HOME; original initializer seeds missing files only via temporary vault, never --force; existing Obsidian additions remain. CLI wiki prepare/query invoke original helpers; preparation is restricted to raw files. Three focused tests RED/GREEN; isolated suite 128 passed / 6 skipped. Wheel built and contains native scripts, templates and license. Agent synthesis, manifest-object preparation, graph/maintenance automation, native hook activation, full installed-wheel smoke and independent review remain open. No user knowledge copied.
+
+### Original implementation differential
+
+| Component | Preserved behavior | Remaining work |
+|---|---|---|
+| Offline overlay | Original frontmatter parser, bilingual map, command exclusions, identity-only alias expansion, domains, capabilities, actions, objects and usage fields. Input comes from canonical Registry skills. | Compare full pipeline outputs, including graph context and existing overlay metadata. |
+| LLM enrichment | Original bilingual prompt and bounded field merge for aliases, domains, capabilities and usage. Enrichment configuration and cache are independent of embedding configuration. | Restore the Vertex Carbon API client and batch workflow. Verify a real provider and routing quality. |
+| Skill graph | Original shared domain hubs, explicit references, active-only bounded domain edges, confidence and weights. Canonical IDs disambiguate skill nodes. | Restore Graphify diagnostics, clustering, community labels, original export and neighbor retrieval. |
+| Hooks | Antigravity reads lastUserInput and skips subsequent invocations. Codex reads prompt or user_prompt and emits hookSpecificOutput. | Shared protocol restored; the portable CLI fallback currently covers query/scope only. Verify Antigravity dispatch, normal Codex trust activation and installer ownership across upgrades. |
+| Registry, Wiki and search | Original Registry refresh, canonical inventory and curation queue feed the facade. The bundled Wiki scorer remains in use. | Audit same-revision reads and publication across components. Preserve the Registry-first MCP routing condition. Resolve normalized-name overlay lookup. The manifest now records both digests for the native script boundary patch. |
+
+The focused clean-room and protocol tests passed. The new symlink oracle skipped on Windows because file symlink creation requires a privilege unavailable in this session. The isolated Ollama launch command was denied by execution policy before the process started. Source fixtures and runtime proofs use synthetic inputs.
+
+Original source fingerprints (SHA-256 of installed source bytes; licensing and reproducible release provenance remain open for Graphify assets).
+
+| Source | SHA-256 |
+|---|---|
+| upgrade_router_overlay_carbon.py | db24b721ebdc44282a6d4dd495524dca0d9a3d7979b786274d611e0ec8172d06 |
+| build_skill_graph.py | f29aa31ac669d6421d7448775ee48c7f837909da63e25bfd761facb5e89d62f6 |
+| protocol.py | ba39912aa7c2468965565882d9a265cbb082b428b895a98958d9fa1cc274b145 |
+| Codex graphify-router-hook.py | 8985f273884da458e5dfdf5191d8c12cf6f84a5b311b7c7239e8731548be0faa |
+| Antigravity graphify-router-hook.py | 95fb4920b2c703f572e0898b23438538182246d062dcdb3cd5dd76bcc6f3d6f6 |
+
+- Published commit f8fab18: native Wiki search containment patch and source manifest, tested in a clean Git archive (128 passed, six skips). A Windows junction probe verified an internal match and zero external matches.
+- Codex CLI 0.177.4 loaded the generated hook from an isolated CODEX_HOME. An instrumented loopback model endpoint observed the injected protocol on the next model request. The endpoint deliberately rejected inference. This probe exercised native dispatch with the invocation-local trust override, so user activation through regular trust remains open.
+
+- Source-level differential PASS on four synthetic original L1 fixtures and three original graph extraction fixtures. Graph cases covered explicit references, active/cold shared-domain handling, an oversized domain and singleton omission. These comparisons cover the extraction payload, before Graphify clustering and export.
+
+- The original Graphify main routine completed over three injected synthetic skills in a temporary instance with the installed graphifyy 0.9.114. It produced one community, labels and the graph/report export. Graphify flagged missing edge source_file metadata in the original extraction and collapsed seven raw edges to six in its undirected export. This characterizes the original downstream pipeline independently of portable packaging.
+- The local combined worktree suite ended at 132 passed and seven skips. Earlier full runs exceeded the unchanged five-second 251-skill oracle (8.58 s and 7.19 s); later runs passed. Performance stability is open.
+
+- Published f8fab18 passed all six CI jobs on Ubuntu, Windows and macOS with Python 3.11 and 3.13 (run 49645310764). A local wheel built from its clean archive was installed in a scratch target. The installed CLI and bundled native Wiki search/manifest hash resolved successfully. This CI evidence covers the published containment patch.
+- Antigravity registration now follows the observed top-level enabled group schema. Isolated installer probes confirmed malformed and foreign hook groups fail before MCP changes. Real Antigravity dispatch and fault-injected rollback after a filesystem write remain open.

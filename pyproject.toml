@@ -1,0 +1,36 @@
+[project]
+name = "capwiki"
+version = "0.1.0"
+description = "Universal AI agent capability discovery, wiki knowledge base, hybrid semantic retrieval, and memory engine."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastmcp>=4.2.10",
+    "mcp>=2.3.0",
+    "platformdirs>=4.15.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+]
+
+[project.scripts]
+capwiki = "capwiki.cli.main:main"
+capwiki-mcp = "capwiki.mcp.server:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+semantic = [
+    "fastembed>=0.4.0",
+    "numpy>=2.4.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+tmp_path_retention_policy = "none"
+addopts = "-p no:cacheprovider --basetemp=.pytest_tmp"

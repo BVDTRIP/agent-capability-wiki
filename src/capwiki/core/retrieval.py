@@ -1,0 +1,502 @@
+import json
+import re
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import yaml
+
+from capwiki.core.client_inventory import resolve_resource, resource_kind
+from capwiki.core.native_retrieval import blend, search
+from capwiki.core.phase0_binding import CanonicalInventory, current_revision
+from capwiki.core.wiki_index import WikiIndex
+from capwiki.core.registry import normalized
+
+
+TOKEN = r"[@$]?[\w-]+(?:/[\w-]+)?(?:@[\w.\-]+)?(?::[\w-]+(?:@[\w-]+)?)?"
+DIRECTIVE = re.compile(
+    r"(?:^|[,;.]\s*|\b(?:poi|quindi|dopo|inoltre|ora|adesso|per favore|please|puoi|can you|then|and then|now)\s+)"
+    r"\b(?:usa|utilizza|applica|use|apply|carica|load)\s+",
+    re.IGNORECASE,
+)
+CONNECTOR = re.compile(r"\s*(?:,\s*(?:(?:e|and)\s+)?|\s+(?:e|and)\s+)")
+NEGATION_BEFORE_DIRECTIVE = re.compile(
+    r"(?:^|[,;.]\s*|\b(?:ma|but)\s+)(?:non|senza|evita|not|without|don't|avoid)\s+(?:usare|utilizzare|applicare|caricare|use|apply|load)?\s*$",
+    re.IGNORECASE,
+)
+LIST_STOP_WORDS = frozenset({
+    "senza", "without", "not", "non", "ma", "but", "evita", "avoid",
+    "per", "con", "su", "in", "di", "a", "da", "tra", "fra", "che", "quando", "se", "prima", "dopo",
+    "for", "to", "with", "on", "from", "that", "which", "when", "if", "before", "after", "while",
+    "poi", "quindi", "inoltre", "ora", "adesso", "then", "now", "also",
+    "correggi", "verifica", "analizza", "scrivi", "crea", "esegui", "controlla", "migliora", "aggiorna", "spiega",
+    "fix", "check", "analyze", "write", "create", "run", "build", "review", "update", "test", "explain", "debug",
+})
+EXCLUSION_RE = re.compile(
+    r"\b(?:senza|without|evita|avoid|non\s+usare|don't\s+use)\s+(" + TOKEN + r")",
+    re.IGNORECASE,
+)
+
+
+def excluded_requests(query):
+    found = []
+    for match in EXCLUSION_RE.finditer(query or ""):
+        cleaned = match.group(1).lstrip("$@")
+        if cleaned.casefold() not in LIST_STOP_WORDS and cleaned not in found:
+            found.append(cleaned)
+    return found
+
+
+def explicit_requests(registry, query, aliases):
+    requests = []
+    for directive in DIRECTIVE.finditer(query):
+        prefix = query[:directive.start()]
+        # Reject negated directives like "Non usare X" or "senza usare X"
+        clause_prefix = re.split(r"[,;.]", prefix)[-1]
+        if re.search(r"\b(?:non|senza|evita|not|without|don't|avoid)\s*$", clause_prefix, re.IGNORECASE):
+            continue
+        remaining = query[directive.end():].replace("`", "")
+        while match := re.match(TOKEN, remaining):
+            name = match[0]
+            if name.casefold() in LIST_STOP_WORDS:
+                break
+            end_pos = match.end()
+            # Check for two-word spaced skill name (e.g. "Systematic Debugging" -> "systematic-debugging")
+            next_space = re.match(r"\s+(" + TOKEN + r")", remaining[end_pos:])
+            if next_space and next_space.group(1).casefold() not in LIST_STOP_WORDS:
+                combined = f"{name}-{next_space.group(1)}".lstrip("$@")
+                if normalized(combined) in aliases or registry.resolve([combined])[0]["matches"]:
+                    name = combined.lower()
+                    end_pos += next_space.end()
+            cleaned = name.lstrip("$@")
+            if cleaned not in requests:
+                requests.append(cleaned)
+            connector = CONNECTOR.match(remaining, end_pos)
+            if not connector:
+                break
+            remaining = remaining[connector.end():]
+    if requests:
+        return requests
+    raw = query.strip().strip("`")
+    if re.fullmatch(TOKEN, raw) and (
+        raw.startswith(("$", "@"))
+        or resource_kind(raw)
+        or normalized(raw) in aliases
+        or registry.resolve([raw])[0]["matches"]
+    ):
+        return [raw.lstrip("$@")]
+    return []
+
+
+def knowledge(registry, directory):
+    documents, diagnostics = {}, []
+    if directory is None:
+        return documents, diagnostics
+    inventory = CanonicalInventory.for_directory(directory)
+    for page in sorted(directory.glob("*.md")):
+        try:
+            lines = page.read_text(encoding="utf-8-sig").splitlines()
+            if not lines or lines[0] != "---":
+                raise ValueError("missing frontmatter")
+            end = lines.index("---", 1)
+            fields = yaml.safe_load("\n".join(lines[1:end]))
+            if not isinstance(fields, dict):
+                raise ValueError("invalid frontmatter")
+            for key in ("capability", "registry_id", "source_revision", "summary"):
+                if not isinstance(fields.get(key), str) or not fields[key].strip():
+                    raise ValueError(f"missing {key}")
+            if fields.get("canonical_id") == fields["registry_id"]:
+                revisions = inventory.skill_matches(registry, fields)
+            else:
+                revisions = [
+                    item for item in registry.resolve([fields["capability"]])[0]["matches"]
+                    if item["identity"] == fields["registry_id"] and item["digest"] == fields["source_revision"]
+                ]
+            if len(revisions) != 1:
+                status = "AMBIGUOUS_SOURCE" if revisions else "STALE_SOURCE"
+                diagnostics.append({"page": str(page), "status": status})
+                continue
+            current = revisions[0]
+            if not current_revision(current["path"], fields["source_revision"]):
+                diagnostics.append({"page": str(page), "status": "STALE_SOURCE"})
+                continue
+            if fields["registry_id"] in documents:
+                diagnostics.append({"page": str(page), "status": "DUPLICATE_PAGE"})
+                continue
+            aliases = fields.get("aliases", [])
+            if not isinstance(aliases, list) or not all(isinstance(alias, str) and alias.strip() for alias in aliases):
+                raise ValueError("invalid aliases")
+            documents[fields["registry_id"]] = (current, fields["summary"], str(page), aliases)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            diagnostics.append({"page": str(page), "status": "INVALID_PAGE", "error": str(exc)})
+    return documents, diagnostics
+
+
+STOPWORDS = frozenset({
+    # Italian function words
+    "a", "ad", "al", "alla", "alle", "allo", "che", "chi", "ci", "come", "con", "da", "dal", "dalla",
+    "dalle", "dallo", "dei", "del", "della", "delle", "dello", "di", "e", "ed", "fra", "gli", "ha",
+    "hanno", "ho", "i", "il", "in", "la", "le", "li", "lo", "ma", "mi", "ne", "nei", "nel", "nella",
+    "nelle", "nello", "non", "o", "per", "piu", "più", "quale", "quali", "se", "si", "spiega", "su",
+    "sul", "sulla", "sulle", "sullo", "tra", "un", "una", "uno", "vi",
+    # English function words
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "has", "have", "how",
+    "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "what", "when", "where",
+    "which", "who", "why", "with",
+})
+
+
+def _content_terms(query):
+    return [
+        t for t in dict.fromkeys(re.findall(r"[^\W_]+", query.casefold()))
+        if len(t) >= 3 and t not in STOPWORDS
+    ]
+
+
+def recommendations(registry, documents, query, limit):
+    terms = _content_terms(query)
+    if not terms or limit <= 0:
+        return []
+    connection = sqlite3.connect(":memory:")
+    try:
+        # Keep the fields separate so the curated knowledge can be ablated.
+        connection.execute("CREATE VIRTUAL TABLE search USING fts5(name, description, summary, page UNINDEXED)")
+        rows = registry.db.execute("SELECT DISTINCT name, description FROM skills")
+        connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", (tuple(row) for row in rows))
+        connection.executemany(
+            "INSERT INTO search VALUES (?, ?, ?, ?)",
+            ((row["name"], row["description"], summary, page) for row, summary, page, _ in documents.values()),
+        )
+        expression = " OR ".join(f'"{term}"' for term in terms)
+        hits = connection.execute(
+            "SELECT name, description, summary, page, bm25(search, 4, 1, 2) AS score FROM search "
+            "WHERE search MATCH ? ORDER BY score, name, page",
+            (expression,),
+        )
+        results = {}
+        for name, description, summary, page, score in hits:
+            if name in results:
+                continue
+            if len(terms) >= 2 and not page:
+                blob_tokens = set(re.findall(r"[^\W_]+", f"{name} {description} {summary}".casefold()))
+                matched_terms = sum(1 for t in terms if t in blob_tokens)
+                if matched_terms < 2 and score > -9.5:
+                    continue
+            if not registry.resolve([name])[0]["matches"]:
+                continue
+            results[name] = {"name": name, "wiki_page": page or None, "score": score}
+            if len(results) >= limit:
+                break
+        return list(results.values())
+    finally:
+        connection.close()
+
+
+DEFAULT_WORKFLOWS_PATH = Path(__file__).resolve().parent / "workflows.json"
+_WORKFLOW_CACHE = {"path": None, "mtime": None, "data": []}
+
+
+def load_workflows(workflows_path=None):
+    path = Path(workflows_path) if workflows_path else DEFAULT_WORKFLOWS_PATH
+    if not path.is_file():
+        return []
+    mtime = path.stat().st_mtime_ns
+    if _WORKFLOW_CACHE["path"] == path and _WORKFLOW_CACHE["mtime"] == mtime:
+        return _WORKFLOW_CACHE["data"]
+    data = json.loads(path.read_text(encoding="utf-8-sig")).get("workflows", [])
+    _WORKFLOW_CACHE.update({"path": path, "mtime": mtime, "data": data})
+    return data
+
+
+def validate_workflows(registry, workflows_path=None):
+    """Verify every skill_name referenced in workflows.json exists in the skill registry."""
+    missing = []
+    workflows = load_workflows(workflows_path)
+    for wf in workflows:
+        for step in wf.get("steps", []):
+            skill = step.get("skill_name", "")
+            if not skill or not registry.resolve([skill])[0]["matches"]:
+                missing.append({"workflow": wf.get("id"), "skill_name": skill})
+    return {"valid": not missing, "workflow_count": len(workflows), "missing_skills": missing}
+
+
+def suggest_workflow(requested, recs, excluded_keys, *, query="", workflows_path=None):
+    """Match a declarative workflow template from workflows.json by active skills or IT/EN keywords."""
+    workflows = load_workflows(workflows_path)
+    if not workflows:
+        return None
+    names = {normalized(r["requested"]) for r in requested} | {normalized(r["name"]) for r in recs}
+    q_low = (query or "").casefold()
+    best = None
+    best_score = 0
+    for wf in workflows:
+        step_skills = [normalized(s["skill_name"]) for s in wf.get("steps", []) if s.get("skill_name")]
+        skill_hits = sum(1 for s in step_skills if s in names)
+        kw_hits = sum(1 for kw in wf.get("trigger_keywords", []) if kw.casefold() in q_low)
+        score = skill_hits * 3 + kw_hits * 2
+        if score > best_score:
+            best_score = score
+            best = wf
+    if not best:
+        return None
+    max_per_step = int(best.get("max_skills_per_step", 1))
+    steps = [
+        {"role": s["role"], "skill_name": s["skill_name"]}
+        for s in best.get("steps", [])
+        if normalized(s["skill_name"]) not in excluded_keys
+    ]
+    complementary = [
+        s["skill_name"] for s in steps
+        if normalized(s["skill_name"]) not in names
+    ]
+    return {
+        "pattern": best["id"],
+        "max_skills_per_step": max_per_step,
+        "complementary": complementary,
+        "steps": [s["role"] for s in steps],
+        "ordered_steps": steps,
+    }
+
+
+def _match_tier(match, caller_client):
+    source = str(match.get("source") or "").casefold()
+    path = str(match.get("path") or "").casefold()
+    is_cold = ("_cold" in path or "cold-skills" in path or source.startswith(("cold", "awesome_index")))
+    if is_cold:
+        return 5
+    if caller_client == "antigravity":
+        if source.startswith("antigravity_active"):
+            return 0
+        if source.startswith("antigravity_plugins") or "\\.gemini\\config\\plugins\\" in path:
+            return 1
+        if source.startswith(("antigravity_builtin", "antigravity_warm", "shared_warm", "builtin")):
+            return 2
+        if source.startswith("plugin_cache") or match.get("plugin"):
+            return 3
+        if source.startswith(("codex", "opencode")):
+            return 4
+        return 2
+    if caller_client == "codex":
+        if source.startswith("codex") and "plugin" not in source:
+            return 0
+        if source.startswith("plugin_cache") or "\\.codex\\plugins\\" in path:
+            return 1
+        if source.startswith("shared_warm"):
+            return 2
+        if source.startswith("antigravity_plugins") or match.get("plugin"):
+            return 3
+        if source.startswith(("antigravity", "opencode")):
+            return 4
+        return 2
+    return 2
+
+
+def route(
+    registry,
+    wiki_directory,
+    query,
+    explicit_names=None,
+    limit=5,
+    *,
+    native_vault=None,
+    native_search=search,
+    client_catalog=None,
+    excluded_names=None,
+    discover_additional=True,
+    wiki_index=None,
+    dedup=True,
+):
+    if wiki_index is None and wiki_directory is not None and native_vault is None:
+        directory = Path(wiki_directory).resolve()
+        if directory.parts[-3:-1] == ("wiki", "entities"):
+            vault = directory.parents[2]
+            if (vault / "output/phase0-canonical-inventory.json").is_file():
+                from contextlib import closing
+
+                with closing(WikiIndex(vault, registry, client_catalog)) as index:
+                    index.ensure()
+                    return route(
+                        registry, wiki_directory, query, explicit_names, limit,
+                        client_catalog=client_catalog, excluded_names=excluded_names,
+                        discover_additional=discover_additional, wiki_index=index,
+                        dedup=dedup,
+                    )
+    documents, diagnostics = knowledge(registry, wiki_directory) if wiki_index is None else ({}, [])
+    aliases = wiki_index if wiki_index is not None else {}
+    for row, _, page, names in documents.values():
+        for name in names:
+            aliases.setdefault(normalized(name), []).append({**row, "alias_source": page})
+    excluded = excluded_requests(query) if excluded_names is None else list(excluded_names)
+    excluded_keys = {normalized(name) for name in excluded}
+    excluded_identities = set()
+    excluded_paths = set()
+    for ex_name in excluded:
+        ex_res = registry.resolve([ex_name])[0]
+        ex_matches = list(ex_res.get("matches", []))
+        if not ex_matches:
+            ex_matches = list(aliases.get(normalized(ex_name), []))
+        for m in ex_matches:
+            if m.get("name"):
+                excluded_keys.add(normalized(m["name"]))
+            if m.get("key"):
+                excluded_keys.add(m["key"])
+            if m.get("identity"):
+                excluded_identities.add(m["identity"])
+            if m.get("path"):
+                excluded_paths.add(str(m["path"]).casefold())
+            for loc in m.get("locations", []):
+                excluded_paths.add(str(loc).casefold())
+
+    explicit_raw = explicit_requests(registry, query, aliases) if explicit_names is None else list(explicit_names)
+    requested = []
+    for name in explicit_raw:
+        if normalized(name) in excluded_keys:
+            diagnostics.append({"status": "EXCLUSION_CONFLICT", "requested": name, "excluded_by": name})
+            requested.append({"requested": name, "status": "CONFLICT", "reason": "EXCLUDED_CONFLICT", "matches": []})
+            continue
+        exact = wiki_index.exact(name) if wiki_index is not None and "::" in name else None
+        if exact and exact.get("resolution"):
+            result = {"requested": name, **exact["resolution"]}
+        else:
+            result = resolve_resource(name, client_catalog) or registry.resolve([name])[0]
+        if "kind" not in result and not result["matches"]:
+            matches = aliases.get(normalized(result["requested"]), [])
+            if matches:
+                result["matches"] = matches
+                result["status"] = "FOUND" if len(matches) == 1 else "AMBIGUOUS"
+        # Check if any resolved match conflicts with excluded identities/keys/paths
+        if result.get("matches"):
+            remaining_matches = []
+            conflicted = False
+            for m in result["matches"]:
+                m_keys = {normalized(m["name"])} if m.get("name") else set()
+                if m.get("key"):
+                    m_keys.add(m["key"])
+                m_paths = {str(m.get("path", "")).casefold()} | {str(l).casefold() for l in m.get("locations", [])}
+                if (
+                    (m_keys & excluded_keys)
+                    or (m.get("identity") in excluded_identities)
+                    or (m_paths & excluded_paths)
+                ):
+                    conflicted = True
+                else:
+                    remaining_matches.append(m)
+            if conflicted and not remaining_matches:
+                diagnostics.append({"status": "EXCLUSION_CONFLICT", "requested": name, "excluded_by": excluded})
+                result["matches"] = []
+                result["status"] = "CONFLICT"
+                result["reason"] = "EXCLUDED_CONFLICT"
+            elif conflicted:
+                result["matches"] = remaining_matches
+                result["status"] = "FOUND" if len(remaining_matches) == 1 else "AMBIGUOUS"
+        if (
+            "kind" not in result
+            and result.get("status") == "AMBIGUOUS"
+            and len(result.get("matches", [])) > 1
+            and isinstance(client_catalog, dict)
+        ):
+            caller_client = client_catalog.get("client")
+            scored = [(_match_tier(m, caller_client), m) for m in result["matches"]]
+            best_tier = min(t for t, _ in scored)
+            winners = [m for t, m in scored if t == best_tier]
+            if len(winners) == 1:
+                result["matches"] = winners
+                result["status"] = "FOUND"
+                result["disambiguated_from"] = len(scored)
+        requested.append(result)
+    if discover_additional:
+        ranking_limit = limit + len(excluded_keys)
+        ranked = (
+            wiki_index.search(_content_terms(query), ranking_limit, excluded=excluded_keys, dedup=dedup)
+            if wiki_index is not None else recommendations(registry, documents, query, ranking_limit)
+        )
+        filtered_query = " ".join(_content_terms(query))
+        if native_vault is not None and documents and filtered_query and limit > 0:
+            try:
+                ranked = blend(
+                    native_vault,
+                    documents,
+                    ranked,
+                    native_search(native_vault, filtered_query, limit + len(excluded_keys)),
+                    limit + len(excluded_keys),
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                diagnostics.append({"status": "NATIVE_SEARCH_UNAVAILABLE", "reason": type(exc).__name__})
+        filtered_ranked = []
+        for item in ranked:
+            if normalized(item["name"]) in excluded_keys:
+                continue
+            if wiki_index is not None:
+                item_matches = (item.get("resolution") or {}).get("matches", [])
+            else:
+                item_matches = registry.resolve([item["name"]])[0].get("matches", [])
+            if any(
+                (m.get("identity") in excluded_identities)
+                or (str(m.get("path", "")).casefold() in excluded_paths)
+                for m in item_matches
+            ):
+                continue
+            filtered_ranked.append(item)
+            if len(filtered_ranked) >= limit:
+                break
+        ranked = filtered_ranked
+    else:
+        ranked = []
+    out = {
+        "requested": requested,
+        "excluded": excluded,
+        "recommendations": ranked,
+        "diagnostics": diagnostics,
+    }
+    if discover_additional:
+        wf = suggest_workflow(requested, ranked, excluded_keys, query=query)
+        if wf is not None:
+            out["workflow"] = wf
+        if wiki_index is not None:
+            related = []
+            seen = set()
+            for item in ranked:
+                for cid in item["graph_neighbors"]:
+                    if cid in seen:
+                        continue
+                    seen.add(cid)
+                    target = wiki_index.exact(cid)
+                    if (target and normalized(target["name"]) not in excluded_keys
+                            and (target.get("resolution") or {}).get("status") == "FOUND"):
+                        related.append({"source": item["canonical_id"], "target": cid,
+                                        "name": target["name"], "wiki_page": target["wiki_page"]})
+                    if len(related) >= limit:
+                        break
+                if len(related) >= limit:
+                    break
+            if related:
+                out["workflow_candidates"] = related
+    return out
+
+
+def route_structured(
+    registry,
+    wiki_directory,
+    payload,
+    *,
+    limit=5,
+    native_vault=None,
+    native_search=search,
+    client_catalog=None,
+    wiki_index=None,
+    dedup=True,
+):
+    return route(
+        registry,
+        wiki_directory,
+        payload.get("task", ""),
+        explicit_names=payload.get("requested", []),
+        limit=limit,
+        native_vault=native_vault,
+        native_search=native_search,
+        client_catalog=client_catalog,
+        excluded_names=payload.get("excluded", []),
+        discover_additional=bool(payload.get("discover_additional", True)),
+        wiki_index=wiki_index,
+        dedup=dedup,
+    )

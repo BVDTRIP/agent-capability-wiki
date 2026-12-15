@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from capwiki.adapters import detect_all_runtimes
+from capwiki.config.paths import InstancePaths
+from capwiki.config.settings import CapWikiConfig
+from capwiki.core.engine import CapWikiEngine
+from capwiki.integrations.manager import IntegrationManager
+from capwiki.memory.store import SkillMemoryStore
+from capwiki.obsidian.backup import create_backup, restore_backup, verify_backup
+from capwiki.obsidian.lint import lint_vault
+from capwiki.obsidian.vault import init_obsidian_vault
+from capwiki.semantic.providers import FastEmbedProvider, LexicalOnlyProvider, LocalHashEmbedProvider, OllamaProvider
+from capwiki.ui_server.app import serve_ui
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="capwiki", description="CapWiki CLI")
+    parser.add_argument("--instance", help="Override instance directory")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("paths", help="Print resolved instance paths")
+
+    p_init = sub.add_parser("init", help="Initialize a CapWiki instance and Obsidian vault")
+    p_init.add_argument("--yes", action="store_true", help="Non-interactive mode")
+    p_init.add_argument("--home", help="Override home directory for runtime detection")
+
+    p_scan = sub.add_parser("scan", help="Scan authorized capability sources and update Wiki/index")
+    p_scan.add_argument("--home", help="Override home directory for source discovery")
+
+    p_sync = sub.add_parser("sync", help="Incrementally sync capabilities, Wiki, and indices")
+    p_sync.add_argument("--home", help="Override home directory for source discovery")
+
+    p_search = sub.add_parser("search", help="Search capabilities using lexical/hybrid retrieval + memory")
+    p_search.add_argument("query", help="Search query")
+    p_search.add_argument("--scope", choices=["task", "plan"], default="task")
+    p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
+    p_search.add_argument("--json", action="store_true", dest="as_json")
+
+    sub.add_parser("providers", help="Inspect available semantic providers")
+
+    p_wiki = sub.add_parser("wiki", help="LLM Wiki operations")
+    wiki_sub = p_wiki.add_subparsers(dest="wiki_action")
+    p_ingest = wiki_sub.add_parser("ingest", help="Ingest a source document into raw/ and wiki/sources/")
+    p_ingest.add_argument("file", help="Path to source document")
+
+    p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
+    p_doc.add_argument("--home", help="Override home directory")
+    sub.add_parser("lint", help="Lint Obsidian wikilinks")
+    sub.add_parser("backup", help="Create a SHA-256 verified backup zip")
+
+    p_restore = sub.add_parser("restore", help="Restore backup zip into instance")
+    p_restore.add_argument("zip_path", help="Path to backup zip")
+
+    p_mem = sub.add_parser("memory", help="Manage Skill Memory")
+    p_mem.add_argument("action", choices=["stats", "export", "clear"])
+    p_mem.add_argument("--dest", help="Export destination file")
+
+    p_int = sub.add_parser("integrate", help="Install or uninstall runtime MCP integration")
+    p_int.add_argument("runtime", help="Target runtime name")
+    p_int.add_argument("--apply", action="store_true", help="Apply changes (default is dry-run)")
+    p_int.add_argument("--uninstall", action="store_true", help="Remove capwiki integration")
+    p_int.add_argument("--home", help="Override home directory")
+
+    p_ui = sub.add_parser("ui", help="Start localhost-only dashboard")
+    p_ui.add_argument("--port", type=int, default=8765)
+
+    args = parser.parse_args(argv)
+    paths = InstancePaths.resolve(args.instance)
+
+    if args.command == "paths":
+        print(paths.root)
+        return 0
+
+    if args.command == "init":
+        paths.ensure_dirs()
+        init_obsidian_vault(paths)
+        home = Path(args.home) if args.home else Path.home()
+        runtimes = detect_all_runtimes(home)
+        cfg = CapWikiConfig.load(paths.config_file)
+        cfg.save(paths.config_file)
+        print(f"CapWiki initialized at {paths.root} ({len(runtimes)} runtime(s) detected)")
+        return 0
+
+    if args.command in ("scan", "sync"):
+        engine = CapWikiEngine(paths)
+        home = Path(args.home) if args.home else None
+        print(json.dumps(engine.scan_and_sync(home=home), indent=2))
+        return 0
+
+    if args.command == "search":
+        engine = CapWikiEngine(paths)
+        res = engine.search(args.query, scope=args.scope, fusion=args.fusion)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"[{res['retrieval_mode']}] {len(res['items'])} result(s)")
+            for item in res["items"]:
+                print(f"- {item['name']} ({item['score']}): {item['description']}")
+        return 0
+
+    if args.command == "providers":
+        provs = [LexicalOnlyProvider(), LocalHashEmbedProvider(), FastEmbedProvider(), OllamaProvider()]
+        print(json.dumps([{"name": p.name, "available": p.is_available()} for p in provs], indent=2))
+        return 0
+
+    if args.command == "wiki" and args.wiki_action == "ingest":
+        engine = CapWikiEngine(paths)
+        print(json.dumps(engine.ingest_document(Path(args.file)), indent=2))
+        return 0
+
+    if args.command == "doctor":
+        engine = CapWikiEngine(paths)
+        home = Path(args.home) if getattr(args, "home", None) else None
+        print(json.dumps(engine.doctor(home=home), indent=2))
+        return 0
+
+    if args.command == "lint":
+        print(json.dumps(lint_vault(paths), indent=2))
+        return 0
+
+    if args.command == "backup":
+        zp = create_backup(paths)
+        if not verify_backup(zp):
+            print("Backup SHA-256 verification failed", file=sys.stderr)
+            return 1
+        print(zp)
+        return 0
+
+    if args.command == "restore":
+        zp = Path(args.zip_path)
+        if not verify_backup(zp):
+            print("Backup SHA-256 verification failed", file=sys.stderr)
+            return 1
+        restore_backup(zp, paths.root)
+        print(f"Restored to {paths.root}")
+        return 0
+
+    if args.command == "memory":
+        store = SkillMemoryStore(paths.usage_log)
+        if args.action == "stats":
+            print(json.dumps({"events": len(store._read_entries())}))
+        elif args.action == "export":
+            dest = Path(args.dest or (paths.backups_dir / "memory-export.jsonl"))
+            print(store.export_memory(dest))
+        elif args.action == "clear":
+            store.clear_memory()
+            print("Memory cleared")
+        return 0
+
+    if args.command == "integrate":
+        mgr = IntegrationManager(paths.backups_dir)
+        home = Path(args.home) if args.home else None
+        if args.uninstall:
+            res = mgr.uninstall(args.runtime, home=home, dry_run=not args.apply)
+        else:
+            res = mgr.install(
+                args.runtime,
+                home=home,
+                command=["capwiki-mcp"],
+                env={"CAPWIKI_INSTANCE": str(paths.root)},
+                dry_run=not args.apply,
+            )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.command == "ui":
+        serve_ui(paths, port=args.port)
+        return 0
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,20 @@
+---
+name: capwiki-router
+description: Use when discovering, selecting, or reading installed agent skills, workflows, or capability wiki entries via CapWiki MCP or CLI.
+license: Apache-2.0
+---
+
+# CapWiki Capability Router
+
+Use CapWiki to discover relevant skills, check availability, and load instructions on demand without bloating context.
+
+## Execution
+
+1. **MCP (preferred):**
+   - Call `search_skills(query="<concise English keywords>", scope="task")` for targeted work (`scope="plan"` for multi-step workflows).
+   - Call `read_skill(identifier)` to load the selected `SKILL.md`, and `read_skill_resource(identifier, relative_path)` for `references/` or `scripts/`.
+   - Call `record_skill_feedback(skill, outcome="used")` only after observing actual usage outcome.
+2. **CLI fallback:**
+   ```bash
+   capwiki search "<concise English keywords>" --scope task --json
+   ```

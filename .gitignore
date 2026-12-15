@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.pytest_tmp/
+.ruff_cache/
+
+# Node / UI build
+ui/node_modules/
+ui/dist/
+
+# Instance data (never commit user data)
+*.sqlite
+*.sqlite-*
+*.jsonl
+.capwiki/

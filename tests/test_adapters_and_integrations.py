@@ -76,3 +76,74 @@ def test_non_destructive_toml_codex_install_and_uninstall(tmp_path: Path) -> Non
     text_after = (home / ".codex/config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.other]" in text_after
     assert "[mcp_servers.capwiki]" not in text_after
+
+
+import pytest
+from capwiki.integrations import manager as integration_manager
+
+
+@pytest.mark.parametrize("runtime, config_rel, hook_rel", [
+    ("antigravity", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json"),
+    ("codex", ".codex/config.toml", ".codex/hooks.json"),
+])
+@pytest.mark.parametrize("after_write", [False, True])
+def test_install_rolls_back_after_hook_write_failure(tmp_path, monkeypatch, runtime, config_rel, hook_rel, after_write):
+    home = _make_fake_home(tmp_path)
+    hooks = home / hook_rel
+    hooks.write_bytes(b'{}\r\n')
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    original = integration_manager._atomic_write_text
+
+    def fail_hook(path, content):
+        if path == hooks:
+            if after_write:
+                original(path, content)
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_hook)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(OSError, match="synthetic filesystem fault"):
+        mgr.install(runtime, home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    after = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    assert after == before
+
+
+def test_install_rollback_reports_and_preserves_foreign_edit(tmp_path, monkeypatch):
+    home = _make_fake_home(tmp_path)
+    cfg = home / ".gemini/config/mcp_config.json"
+    hooks = home / ".gemini/config/hooks.json"
+    edited = b'{"mcpServers":{"external-edit":{"command":"echo"}}}\n'
+    original = integration_manager._atomic_write_text
+
+    def fail_with_foreign_edit(path, content):
+        if path == hooks:
+            cfg.write_bytes(edited)
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_with_foreign_edit)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        mgr.install("antigravity", home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    assert cfg.read_bytes() == edited
+    assert not (home / ".gemini/config/skills/capwiki-router/SKILL.md").exists()
+    assert not (home / ".gemini/config/hooks/capwiki-router-hook.py").exists()
+
+
+def test_install_rollback_empty_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    hooks = home / ".codex/hooks.json"
+    original = integration_manager._atomic_write_text
+
+    def fail_hook(path, content):
+        if path == hooks:
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_hook)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(OSError, match="synthetic filesystem fault"):
+        mgr.install("codex", home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    assert not list(home.iterdir())

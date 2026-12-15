@@ -8,16 +8,21 @@ import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from capwiki.adapters.base import DetectedRuntime, RuntimeAdapter, VerificationTier
 from capwiki.config.settings import SourceRoot
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
+    _atomic_write_bytes(path, content.encode("utf-8"))
+
+
+def _atomic_write_bytes(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(content)
         os.replace(tmp_name, path)
     except Exception:
@@ -96,6 +101,8 @@ class _JsonMcpAdapter(RuntimeAdapter):
         env: dict[str, str],
         backups_dir: Path,
         dry_run: bool = True,
+        *,
+        write_text: Callable[[Path, str], None] | None = None,
     ) -> dict:
         cfg_path = self._config_path(home)
         data = self._read_json(cfg_path)
@@ -105,7 +112,7 @@ class _JsonMcpAdapter(RuntimeAdapter):
         if dry_run:
             return {"runtime": self.name, "config_path": str(cfg_path), "dry_run": True, "applied": False, "entry": entry}
         backup = _backup_file(cfg_path, backups_dir)
-        _atomic_write_text(cfg_path, json.dumps(data, indent=2) + "\n")
+        (write_text or _atomic_write_text)(cfg_path, json.dumps(data, indent=2) + "\n")
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),
@@ -230,6 +237,8 @@ class CodexAdapter(RuntimeAdapter):
         env: dict[str, str],
         backups_dir: Path,
         dry_run: bool = True,
+        *,
+        write_text: Callable[[Path, str], None] | None = None,
     ) -> dict:
         cfg_path = self._config_path(home)
         block = self._render_toml_block(command, env)
@@ -245,7 +254,7 @@ class CodexAdapter(RuntimeAdapter):
         )
         if cleaned and not cleaned.endswith("\n"):
             cleaned += "\n"
-        _atomic_write_text(cfg_path, cleaned + block)
+        (write_text or _atomic_write_text)(cfg_path, cleaned + block)
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),

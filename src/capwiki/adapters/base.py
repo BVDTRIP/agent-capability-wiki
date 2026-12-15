@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from capwiki.config.settings import SourceRoot
 
@@ -49,6 +49,8 @@ class RuntimeAdapter(ABC):
         env: dict[str, str],
         backups_dir: Path,
         dry_run: bool = True,
+        *,
+        write_text: Callable[[Path, str], None] | None = None,
     ) -> dict: ...
 
     @abstractmethod

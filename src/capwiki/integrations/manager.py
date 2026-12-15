@@ -5,16 +5,65 @@ import os
 import shlex
 import sys
 from subprocess import list2cmdline
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from capwiki.adapters.registry import get_adapter
-from capwiki.adapters.runtimes import _atomic_write_text, _backup_file
+from capwiki.adapters.runtimes import _atomic_write_bytes, _atomic_write_text, _backup_file
 from capwiki.integrations.hooks import render_hook_script
 
 _BUNDLED_SKILL = Path(__file__).resolve().parents[1] / "assets" / "skills" / "capwiki-router" / "SKILL.md"
 _SKILL_MARKER = "<!-- capwiki-managed -->"
 _HOOK_ENTRY_NAME = "capwiki-router-trigger"
+
+
+def _read_bytes_or_absent(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def _install_transaction():
+    """Compensate this invocation's writes on an exception; never restore over a detected foreign edit."""
+    writes: list[tuple[Path, bytes | None, bytes]] = []
+    created_dirs: list[Path] = []
+
+    def write(path: Path, content: str) -> None:
+        before = _read_bytes_or_absent(path)
+        for parent in path.parents:
+            if parent.exists():
+                break
+            if parent not in created_dirs:
+                created_dirs.append(parent)
+        writes.append((path, before, content.encode("utf-8")))
+        _atomic_write_text(path, content)
+
+    try:
+        yield write
+    except Exception as cause:
+        conflicts = []
+        for path, before, expected in reversed(writes):
+            try:
+                current = _read_bytes_or_absent(path)
+                if current == before:
+                    continue
+                if current != expected:
+                    conflicts.append(str(path))
+                    continue
+                if before is None:
+                    path.unlink()
+                else:
+                    _atomic_write_bytes(path, before)
+            except OSError:
+                conflicts.append(str(path))
+        for directory in sorted(created_dirs, key=lambda p: len(p.parts), reverse=True):
+            with suppress(OSError):
+                directory.rmdir()
+        if conflicts:
+            raise RuntimeError("Install rollback incomplete; inspect backups: " + ", ".join(conflicts)) from cause
+        raise
 
 
 class IntegrationManager:
@@ -95,25 +144,25 @@ class IntegrationManager:
                 hooks_map[event_name] = [*entries, entry]
             hook_update = (hooks_json, hook_script, content, json.dumps(data, indent=2) + "\n")
         merged_env = {"ACW_CLIENT": runtime, **env}
-        res = adapter.install_mcp(base_home, command, merged_env, self.backups_dir, dry_run=dry_run)
-        if include_skill and _BUNDLED_SKILL.is_file():
-            sdir = self._primary_skills_dir(runtime, base_home)
-            if sdir is not None:
-                dest = sdir / "capwiki-router" / "SKILL.md"
-                if not dry_run:
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    content = _BUNDLED_SKILL.read_text(encoding="utf-8")
-                    if _SKILL_MARKER not in content:
-                        content = content.rstrip() + f"\n\n{_SKILL_MARKER}\n"
-                    if not dest.exists():
-                        _atomic_write_text(dest, content)
-                res["skill_path"] = str(dest)
+        with _install_transaction() as write:
+            res = adapter.install_mcp(base_home, command, merged_env, self.backups_dir, dry_run=dry_run, write_text=write)
+            if include_skill and _BUNDLED_SKILL.is_file():
+                sdir = self._primary_skills_dir(runtime, base_home)
+                if sdir is not None:
+                    dest = sdir / "capwiki-router" / "SKILL.md"
+                    if not dry_run:
+                        content = _BUNDLED_SKILL.read_text(encoding="utf-8")
+                        if _SKILL_MARKER not in content:
+                            content = content.rstrip() + f"\n\n{_SKILL_MARKER}\n"
+                        if not dest.exists():
+                            write(dest, content)
+                    res["skill_path"] = str(dest)
 
-        if hook_update is not None:
-            hooks_json, hook_script, hook_content, hook_config = hook_update
-            _backup_file(hooks_json, self.backups_dir)
-            _atomic_write_text(hook_script, hook_content)
-            _atomic_write_text(hooks_json, hook_config)
+            if hook_update is not None:
+                hooks_json, hook_script, hook_content, hook_config = hook_update
+                _backup_file(hooks_json, self.backups_dir)
+                write(hook_script, hook_content)
+                write(hooks_json, hook_config)
         if hook_info is not None:
             res["hook_path"] = str(hook_info[1])
             res["hooks_config"] = str(hook_info[0])

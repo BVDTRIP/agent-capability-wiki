@@ -1,68 +1,234 @@
-# CapWiki (`agent-capability-wiki`)
+<div align="center">
 
-Universal capability discovery, Obsidian-compatible knowledge wiki, hybrid lexical/semantic retrieval, evolved skill memory, and MCP server for AI coding agents.
+# CapWiki
 
-## Installation
+**Find the right skill for the task. Give your AI agents a shared capability layer.**
 
-Install directly from GitHub via `uv`:
+Local-first skill discovery, structured routing, an Obsidian-compatible knowledge wiki, and feedback-driven memory for AI coding agents.
+
+[![CI](https://github.com/BVDTRIP/agent-capability-wiki/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BVDTRIP/agent-capability-wiki/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
+[![Stage](https://img.shields.io/badge/Stage-early%20development-orange)](#project-status)
+
+[Quickstart](#quickstart) · [Agent integration](#connect-your-agent) · [Architecture](#architecture) · [Project status](#project-status)
+
+</div>
+
+## Why CapWiki?
+
+Installing more skills does not guarantee that an AI agent will discover or use the right one. Skills can be scattered across runtime-specific directories, plugins and catalogs, with overlapping names, different availability and uneven descriptions.
+
+CapWiki indexes authorized capability sources, builds a searchable knowledge layer and helps agents decide which skills to load for a particular task. It is designed to complement your existing agent and skill ecosystem, not replace them.
+
+| Without a shared discovery layer | With CapWiki |
+| --- | --- |
+| Search skills across different clients manually | Query a synchronized capability inventory |
+| Rely on names or long lists of descriptions | Retrieve candidates using lexical, vector and graph-related context |
+| Guess which similarly named skill is available | Resolve explicit requests and canonical identities |
+| Load instructions before deciding whether they matter | Discover candidates first, read selected skills on demand |
+| Lose context about which skills were useful | Record revision-bound feedback for later retrieval |
+
+## What it includes
+
+| Capability | What it does |
+| --- | --- |
+| **Skill Discovery** | Task- or plan-oriented recommendations, explicit requests, exclusions and abstention when no suitable match is found. |
+| **Capability Wiki** | A canonical inventory and generated Markdown knowledge cards, with provenance and source authorization. |
+| **Hybrid Retrieval** | Lexical ranking, configurable vector retrieval and validated skill-memory signals. |
+| **Skill Graph & Query Library** | Explore relationships between capabilities and search synchronized catalogs; Graphify navigation requires a generated graph. |
+| **Skill Memory** | Record recommendations, loading and usage feedback separately, with revision-aware bindings. |
+| **LLM Wiki & Obsidian** | Document ingestion, native wiki helpers, link diagnostics and instance backup/restore. |
+| **MCP & Dashboard** | Structured tool results, an embedded Astryx Skill Discovery interface for compatible hosts, and a separate localhost dashboard. |
+
+## Quickstart
+
+**Requirements:** Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). Install from GitHub; PyPI publication is pending.
 
 ```bash
 uv tool install git+https://github.com/BVDTRIP/agent-capability-wiki.git
 ```
 
-With optional local ONNX embeddings (`fastembed` + `numpy`):
+Initialize a new instance and inspect its state:
+
+```bash
+capwiki init --yes
+capwiki paths
+capwiki doctor
+```
+
+Initialization detects supported runtimes, discovers source directories and creates an instance configuration and index. Review the discovered sources and exclusions in the instance's `config.toml` before using it with private material. Existing saved source selections are respected.
+
+### Search by task
+
+```bash
+capwiki search "accessibility keyboard navigation aria" --client codex
+capwiki search "test driven development code review" --scope plan
+```
+
+For agent-friendly structured output:
+
+```bash
+capwiki search "debug failing integration tests" --client codex --json
+```
+
+Explicit requests and exclusions can be supplied with repeatable `--requested` and `--excluded` options. Results depend on the capabilities actually available in your instance; an empty result is valid.
+
+### Explore the dashboard
+
+```bash
+capwiki ui --port 8765
+```
+
+Open <http://127.0.0.1:8765> to inspect search, inventory, integrations, memory and diagnostics. The dashboard binds to loopback and protects API requests with a session token. It is separate from the embedded MCP interface.
+
+## Connect your agent
+
+CapWiki provides a Model Context Protocol (MCP) server so agents can discover and read skills as needed. Preview configuration changes before applying them:
+
+```bash
+capwiki integrate codex
+capwiki integrate codex --apply
+```
+
+Replace `codex` with the adapter name for your runtime. Restart or reload the client as required by that client and confirm the server appears in its tool inventory.
+
+To remove an owned integration, preview first:
+
+```bash
+capwiki integrate codex --uninstall
+capwiki integrate codex --uninstall --apply
+```
+
+The installer maintains backups and ownership information. It can refuse to modify unrecognized or externally edited entries rather than taking ownership automatically. Review the returned result; a successful command invocation alone is not proof of client activation.
+
+### Runtime compatibility
+
+| Runtime | Adapter identifier | Adapter verification tier |
+| --- | --- | --- |
+| Codex | `codex` | Verified local |
+| Antigravity | `antigravity` | Verified local |
+| Gemini CLI | `gemini_cli` | Verified local |
+| Cursor | `cursor` | Verified local |
+| Claude Code | `claude_code` | Documented schema |
+| OpenCode | `opencode` | Documented schema |
+
+These are the tiers declared by the [runtime adapters](src/capwiki/adapters/runtimes.py), not a claim of full native end-to-end coverage. Embedded UI and hook activation depend on the host. See the [verification ledger](docs/plans/release-readiness-matrix.md) for specific evidence and remaining gaps.
+
+### MCP tool contract
+
+| Tool | Purpose |
+| --- | --- |
+| `search_skills` | Discover relevant capabilities using concise English technical keywords. |
+| `read_skill` | Load a selected skill using its identifier; prefer the returned canonical ID. |
+| `read_skill_resource` | Read a resource belonging to a resolved skill. |
+| `record_skill_feedback` | Report actual usage or other supported outcomes, with the original query and content digest when available. |
+
+The server also exposes the embedded Skill Discovery resource at `ui://capability-wiki/app.html`.
+
+Example **tool input** for a targeted task (not a shell command):
+
+```json
+{
+  "query": "python regression tests dependency isolation",
+  "scope": "task",
+  "client": "codex"
+}
+```
+
+Use `scope: "task"` for compact recommendations (three by default) and `scope: "plan"` for broader discovery (five by default, with workflow information when available).
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Authorized skill sources and catalogs"] --> B["Registry and canonical inventory"]
+    B --> C["Capability Wiki and WikiIndex"]
+    B --> D["Skill graph and semantic overlay"]
+    C --> E["Structured discovery router"]
+    D --> E
+    F["Validated vector retrieval"] --> E
+    G["Skill memory and usage ledger"] --> E
+    E --> H["CLI"]
+    E --> I["MCP server / Skill Discovery UI"]
+    E --> J["Local dashboard"]
+    I --> K["Read selected skill / report feedback"]
+    K --> G
+    L["Document ingestion"] --> M["LLM Wiki / Obsidian vault"]
+```
+
+The engine is shared across interfaces; their presentation schemas differ. The portable package preserves and extends the original Registry, WikiIndex, routing and feedback components.
+
+### Your instance, your data
+
+The repository contains the engine, adapters, tests and bundled assets. Personal knowledge, indices, logs and configuration belong to a separate instance, selected through the OS user-data directory, `CAPWIKI_INSTANCE`, or the CLI's `--instance` option.
+
+| Location within the instance | Purpose |
+| --- | --- |
+| `config.toml` | Source policy, exclusions, provider and other settings |
+| `wiki/` | Markdown capabilities and knowledge |
+| `raw/` | Ingested source objects |
+| `data/` | SQLite indices and graph/overlay artifacts |
+| `memory/`, `output/` | Feedback and other lifecycle artifacts, including compatibility data |
+| `backups/` | Backup archives and integration ownership information |
+
+## Retrieval providers
+
+A newly initialized instance selects the built-in local hash provider. The configuration model also supports lexical-only operation and optional model-backed embeddings.
+
+| Provider | Where it runs | Notes |
+| --- | --- | --- |
+| `local_hash` | Local | Built-in deterministic hashed vectors; not a trained semantic model |
+| `lexical_only` | Local | SQLite lexical retrieval |
+| `local_fastembed` | Local | Optional ONNX model-backed embeddings |
+| `ollama` | Configured endpoint | Uses an Ollama embedding service |
+| `openai_compat` | Configured endpoint | OpenAI-compatible embedding service; explicit remote consent and credentials required |
+
+Install optional local model dependencies:
 
 ```bash
 uv tool install "capwiki[semantic] @ git+https://github.com/BVDTRIP/agent-capability-wiki.git"
 ```
 
-*(PyPI publication for `capwiki` is pending.)*
+Inspect available providers with `capwiki providers`, select one in `config.toml`, then run `capwiki sync`. Provider availability and retrieval degradation are reported by the engine. Installing the optional dependencies does not automatically select a model.
 
-## Quickstart
+For privacy-sensitive usage, keep providers local and review both `[semantic]` and `[enrichment]` configuration before enabling a remote endpoint. Feedback logging can be disabled via `telemetry_enabled = false` in the instance configuration.
 
-```bash
-capwiki init --yes
-capwiki doctor
-capwiki ui --port 8765
-```
+## Everyday commands
 
-To register the MCP server non-destructively (creates a SHA-256 backup of existing config):
+| Command | Purpose |
+| --- | --- |
+| `capwiki sync` | Refresh capabilities, wiki and indices |
+| `capwiki search "task keywords"` | Discover skills |
+| `capwiki query-library "testing" --top 5` | Search synchronized catalogs |
+| `capwiki graph query "testing"` | Query an available Graphify graph |
+| `capwiki wiki ingest <file>` | Ingest a source document |
+| `capwiki wiki query "topic"` | Search the LLM Wiki |
+| `capwiki memory stats` | Inspect memory event counts |
+| `capwiki doctor` | Inspect health and diagnostics |
+| `capwiki lint` | Check wiki links |
+| `capwiki backup` | Create and verify a backup |
 
-```bash
-capwiki integrate antigravity --dry-run
-capwiki integrate antigravity --apply
-```
+Run `capwiki --help` and `capwiki <command> --help` for the actual CLI options. Review diagnostics, backup contents and restore behavior before migrating an existing instance.
 
-Uninstall an integration without touching other servers:
+## Project status
 
-```bash
-capwiki integrate antigravity --uninstall --apply
-```
+**Early development — version 0.1.0 in the package metadata.** The current repository includes working implementations and automated tests, but it is not presented as a fully validated production release.
 
-## Architecture
+CI builds the embedded UI, runs frontend and Python tests, and builds the Python wheel across Windows, macOS and Linux with Python 3.11 and 3.13. The badge reports the current workflow state; passing CI is not evidence of full system parity or production readiness.
 
-- **Universal Engine (`capwiki.core`, `capwiki.semantic`, `capwiki.memory`, `capwiki.obsidian`, `capwiki.adapters`):** Reusable discovery, FTS5/BM25 + vector hybrid retrieval, lifecycle memory, Obsidian vault/Bases/linting/backup, and multi-runtime adapters.
-- **User Instance (`CAPWIKI_INSTANCE` or OS data dir):** Isolated `config.toml`, `wiki/`, `data/*.sqlite`, `memory/*.jsonl`, `backups/`, and `raw/`. Never shared across repositories.
-- **MCP & UI:** `capwiki-mcp` exposes `search_skills`, `read_skill`, `read_skill_resource`, `record_skill_feedback`, and `ui://capability-wiki/app.html` (Astryx MCP App). `capwiki ui` serves a localhost-only (`127.0.0.1`) dashboard authenticated via per-session `X-CapWiki-Token`.
+Remaining validation includes original-system parity, real host activation, migration and recovery scenarios, live provider verification, and consistent end-to-end performance. Consult the evidence ledger for details; some entries describe historical development branches and results.
 
-## Runtime Compatibility
+- [Release readiness and verification ledger](docs/plans/release-readiness-matrix.md)
+- [Original-system preservation audit](docs/plans/original-system-preservation-audit.md)
+- [Productization architecture and plan](docs/plans/productization-plan.md)
 
-| Runtime | Verification Tier | MCP Config |
-|---|---|---|
-| Antigravity | Verified local | `~/.gemini/config/mcp_config.json` |
-| Codex | Verified local | `~/.codex/config.toml` |
-| Gemini CLI | Verified local | `~/.gemini/settings.json` |
-| Cursor | Verified local | `~/.cursor/mcp.json` |
-| Claude Code | Documented schema | `~/.claude.json` |
-| OpenCode | Documented schema | `~/.config/opencode/opencode.json` |
+## Development and contributions
 
-## Semantic Providers
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and testing, and [SECURITY.md](SECURITY.md) for vulnerability reporting. Report reproducible problems using synthetic examples; do not attach private skill inventories, API credentials or instance logs containing sensitive data.
 
-1. `lexical_only`: Zero-dependency SQLite FTS5/BM25 offline mode (default; clearly reported as `degraded_lexical` when hybrid is requested without an active embedder).
-2. `local_fastembed`: Local ONNX embeddings via `fastembed` (no external account).
-3. `ollama`: Local Ollama `/api/embeddings` endpoint (`http://127.0.0.1:11434`).
-4. `openai_compat`: Remote OpenAI-compatible endpoint; requires `remote_consent_granted = true` and an API key environment variable.
+[Open an issue](https://github.com/BVDTRIP/agent-capability-wiki/issues) · [View CI](https://github.com/BVDTRIP/agent-capability-wiki/actions)
 
 ## License
 
-Apache-2.0 — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE). The bundled original LLM Wiki assets retain their [upstream MIT license](src/capwiki/assets/llm-wiki/LICENSE).

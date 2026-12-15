@@ -119,7 +119,9 @@ def test_multi_user_personas_empty_multi_runtime_scale_and_injection(tmp_path: P
     (scale_dir / "untrusted-evil" / "SKILL.md").unlink()
     (scale_dir / "untrusted-evil").rmdir()
     res_sync2 = eng.scan_and_sync()
-    assert res_sync2["cards_removed"] == 1
+    assert res_sync2["cards_removed"] == 0
+    assert (scale_inst.capabilities_dir / "untrusted-evil.md").is_file()
+    assert not eng.search("untrusted evil", requested=["untrusted-evil"])["items"]
 
 
 def test_retrieval_strategy_comparison_lexical_vs_rrf_vs_linear(tmp_path: Path) -> None:

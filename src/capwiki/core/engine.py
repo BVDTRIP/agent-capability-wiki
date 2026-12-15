@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -113,7 +115,7 @@ class CapWikiEngine:
     ) -> dict:
         init_obsidian_vault(self.paths)
         active_sources = sources if sources is not None else list(self.config.sources)
-        if not active_sources:
+        if sources is None and not active_sources:
             from capwiki.adapters.registry import ALL_ADAPTERS
 
             base_home = home or Path.home()
@@ -121,65 +123,149 @@ class CapWikiEngine:
                 active_sources.extend(adapter.discover_sources(base_home))
 
         discovered: dict[str, dict] = {}
+        source_errors: list[dict] = []
+
+        def raise_walk_error(error: OSError) -> None:
+            raise error
+
         for src in active_sources:
             if not src.enabled:
                 continue
             root = Path(src.path).expanduser()
-            if not root.is_dir():
-                continue
-            for skill_md in root.rglob("SKILL.md"):
-                if not skill_md.is_file():
-                    continue
-                raw_bytes = skill_md.read_bytes()
-                sha = _sha256_bytes(raw_bytes)
-                text = raw_bytes.decode("utf-8", errors="replace")
-                fm_name, fm_desc = _parse_skill_frontmatter(text)
-                name = fm_name or skill_md.parent.name
-                cid = f"skill::{_slugify(name)}"
-                if cid not in discovered:
-                    discovered[cid] = {
-                        "canonical_id": cid,
-                        "name": name,
-                        "description": fm_desc,
-                        "body": text[:4000],
-                        "sha256": sha,
-                        "tier": src.tier,
-                        "client": src.client or "generic",
-                        "source_path": str(skill_md.resolve()),
-                    }
+            try:
+                root = root.resolve(strict=True)
+                if not root.is_dir():
+                    raise NotADirectoryError(str(root))
+                for directory, dirs, files in os.walk(root, onerror=raise_walk_error):
+                    base = Path(directory)
+                    dirs[:] = [
+                        name for name in dirs
+                        if not (base / name).is_symlink()
+                        and not getattr(base / name, "is_junction", lambda: False)()
+                    ]
+                    filename = next((name for name in files if os.path.normcase(name) == os.path.normcase("SKILL.md")), None)
+                    if filename is None:
+                        continue
+                    skill_md = base / filename
+                    if skill_md.is_symlink() or not skill_md.resolve(strict=True).is_relative_to(root):
+                        continue
+                    if not skill_md.is_file():
+                        continue
+                    raw_bytes = skill_md.read_bytes()
+                    sha = _sha256_bytes(raw_bytes)
+                    text = raw_bytes.decode("utf-8", errors="replace")
+                    fm_name, fm_desc = _parse_skill_frontmatter(text)
+                    name = fm_name or skill_md.parent.name
+                    cid = f"skill::{_slugify(name)}"
+                    if cid not in discovered:
+                        discovered[cid] = {
+                            "canonical_id": cid,
+                            "name": name,
+                            "description": fm_desc,
+                            "body": text[:4000],
+                            "sha256": sha,
+                            "tier": src.tier,
+                            "client": src.client or "generic",
+                            "source_path": str(skill_md.resolve()),
+                        }
+            except (OSError, RuntimeError) as exc:
+                source_errors.append({"source": src.name, "error": type(exc).__name__})
 
-        # Write / update Capability Wiki Markdown cards incrementally
+        # A partial scan is not an authoritative snapshot. Keep the last
+        # published index and every card untouched until a scan succeeds.
+        if source_errors:
+            return {
+                "scan_complete": False,
+                "source_errors": source_errors,
+                "skills_indexed": 0,
+                "cards_written": 0,
+                "cards_removed": 0,
+                "vectors_updated": 0,
+                "provider": self.provider.name,
+            }
+
+        # Only update cards created by this engine and still matching the
+        # exact bytes previously written. Existing untracked cards (including
+        # legacy imports) and user-edited cards remain user-owned.
         cards_written = 0
-        existing_cards = {p.stem: p for p in self.paths.capabilities_dir.glob("*.md")}
-        active_slugs: set[str] = set()
-        for cid, item in discovered.items():
-            slug = _slugify(item["name"])
-            active_slugs.add(slug)
-            card_path = self.paths.capabilities_dir / f"{slug}.md"
-            card_text = (
-                f"---\n"
-                f"canonical_id: {json.dumps(cid)}\n"
-                f"name: {json.dumps(item['name'])}\n"
-                f"tier: {json.dumps(item['tier'])}\n"
-                f"client: {json.dumps(item['client'])}\n"
-                f"provenance: extracted\n"
-                f"content_sha256: {json.dumps(item['sha256'])}\n"
-                f"status: active\n"
-                f"---\n\n"
-                f"# {item['name']}\n\n"
-                f"{item['description'] or 'No description provided.'}\n"
-            )
-            if not card_path.is_file() or card_path.read_text(encoding="utf-8") != card_text:
-                card_path.write_text(card_text, encoding="utf-8")
+        cards_preserved = 0
+        cards_dir = self.paths.capabilities_dir
+        if not cards_dir.resolve().is_relative_to(self.paths.root.resolve()):
+            raise ValueError("Capability card directory escapes the instance")
+        conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS generated_cards (
+                    filename TEXT PRIMARY KEY,
+                    canonical_id TEXT NOT NULL,
+                    written_sha256 TEXT NOT NULL
+                )
+            """)
+            for cid, item in discovered.items():
+                slug = _slugify(item["name"])
+                card_path = cards_dir / f"{slug}.md"
+                card_text = (
+                    f"---\n"
+                    f"canonical_id: {json.dumps(cid)}\n"
+                    f"name: {json.dumps(item['name'])}\n"
+                    f"tier: {json.dumps(item['tier'])}\n"
+                    f"client: {json.dumps(item['client'])}\n"
+                    f"provenance: extracted\n"
+                    f"content_sha256: {json.dumps(item['sha256'])}\n"
+                    f"status: active\n"
+                    f"---\n\n"
+                    f"# {item['name']}\n\n"
+                    f"{item['description'] or 'No description provided.'}\n"
+                )
+                data = card_text.encode("utf-8")
+                if card_path.is_symlink() or getattr(card_path, "is_junction", lambda: False)():
+                    cards_preserved += 1
+                    continue
+                owned = conn.execute(
+                    "SELECT canonical_id, written_sha256 FROM generated_cards WHERE filename = ?",
+                    (card_path.name,),
+                ).fetchone()
+                if card_path.exists():
+                    if not card_path.is_file():
+                        cards_preserved += 1
+                        continue
+                    current = card_path.read_bytes()
+                    if owned != (cid, _sha256_bytes(current)):
+                        cards_preserved += 1
+                        continue
+                    if current == data:
+                        continue
+                    # Replace only a verified, unchanged generated card.
+                    fd, temp_name = tempfile.mkstemp(dir=cards_dir, prefix=".capwiki-", suffix=".tmp")
+                    try:
+                        with os.fdopen(fd, "wb") as stream:
+                            stream.write(data)
+                        if card_path.is_symlink() or card_path.read_bytes() != current:
+                            cards_preserved += 1
+                            continue
+                        os.replace(temp_name, card_path)
+                    finally:
+                        Path(temp_name).unlink(missing_ok=True)
+                else:
+                    # Exclusive creation cannot overwrite a concurrent import.
+                    try:
+                        with card_path.open("xb") as stream:
+                            stream.write(data)
+                    except FileExistsError:
+                        cards_preserved += 1
+                        continue
+                conn.execute(
+                    "INSERT OR REPLACE INTO generated_cards VALUES (?, ?, ?)",
+                    (card_path.name, cid, _sha256_bytes(data)),
+                )
                 cards_written += 1
+            conn.commit()
+        finally:
+            conn.close()
 
-        # Remove stale capability cards that no longer exist in sources
-        cards_removed = 0
-        for slug, path in existing_cards.items():
-            if slug not in active_slugs:
-                path.unlink()
-                cards_removed += 1
-
+        # Missing cards are never deleted automatically. The complete scan
+        # below invalidates absent retrieval entries, not the knowledge files.
         # Rebuild FTS5 retrieval index
         conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
         try:
@@ -223,7 +309,10 @@ class CapWikiEngine:
         return {
             "skills_indexed": len(discovered),
             "cards_written": cards_written,
-            "cards_removed": cards_removed,
+            "cards_removed": 0,
+            "cards_preserved": cards_preserved,
+            "scan_complete": True,
+            "source_errors": [],
             "vectors_updated": vectors_updated,
             "provider": self.provider.name,
         }

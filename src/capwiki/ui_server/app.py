@@ -118,7 +118,8 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         engine = CapWikiEngine(paths)
-        return JSONResponse(engine.scan_and_sync())
+        summary = engine.scan_and_sync()
+        return JSONResponse(summary, status_code=200 if summary["scan_complete"] else 503)
 
     async def api_wiki_page(request: Request) -> JSONResponse:
         if not _authorized(request):

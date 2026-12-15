@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
             cfg.sources = discovered_sources
         cfg.save(paths.config_file)
         sync_summary = CapWikiEngine(paths, config=cfg).scan_and_sync(home=home)
+        if not sync_summary["scan_complete"]:
+            print(json.dumps(sync_summary, indent=2))
+            return 1
         print(
             f"CapWiki initialized at {paths.root} "
             f"({len(runtimes)} runtime(s) detected, {sync_summary['skills_indexed']} skill(s) indexed, "
@@ -101,8 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("scan", "sync"):
         engine = CapWikiEngine(paths)
         home = Path(args.home) if args.home else None
-        print(json.dumps(engine.scan_and_sync(home=home), indent=2))
-        return 0
+        summary = engine.scan_and_sync(home=home)
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["scan_complete"] else 1
 
     if args.command == "search":
         engine = CapWikiEngine(paths)

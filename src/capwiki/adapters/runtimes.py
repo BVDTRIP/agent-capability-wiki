@@ -2,12 +2,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from capwiki.adapters.base import DetectedRuntime, RuntimeAdapter, VerificationTier
 from capwiki.config.settings import SourceRoot
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+        os.replace(tmp_name, path)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def _backup_file(path: Path, backups_dir: Path) -> Path | None:
@@ -90,8 +105,7 @@ class _JsonMcpAdapter(RuntimeAdapter):
         if dry_run:
             return {"runtime": self.name, "config_path": str(cfg_path), "dry_run": True, "applied": False, "entry": entry}
         backup = _backup_file(cfg_path, backups_dir)
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(cfg_path, json.dumps(data, indent=2) + "\n")
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),
@@ -112,7 +126,7 @@ class _JsonMcpAdapter(RuntimeAdapter):
             return {"runtime": self.name, "config_path": str(cfg_path), "dry_run": True, "removed": False}
         backup = _backup_file(cfg_path, backups_dir)
         del servers[self.server_key]
-        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(cfg_path, json.dumps(data, indent=2) + "\n")
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),
@@ -231,8 +245,7 @@ class CodexAdapter(RuntimeAdapter):
         )
         if cleaned and not cleaned.endswith("\n"):
             cleaned += "\n"
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg_path.write_text(cleaned + block, encoding="utf-8")
+        _atomic_write_text(cfg_path, cleaned + block)
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),
@@ -257,7 +270,7 @@ class CodexAdapter(RuntimeAdapter):
             existing,
             flags=re.DOTALL,
         )
-        cfg_path.write_text(cleaned, encoding="utf-8")
+        _atomic_write_text(cfg_path, cleaned)
         return {
             "runtime": self.name,
             "config_path": str(cfg_path),

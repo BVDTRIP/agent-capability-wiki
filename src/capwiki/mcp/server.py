@@ -74,9 +74,12 @@ def skill_discovery_app_html() -> str:
     return "<html><body><p>UI bundle non trovato. Esegui <code>npm run build</code> in ui/.</p></body></html>"
 
 
+_KNOWN_CLIENTS = {"antigravity", "codex", "claude_code", "opencode", "gemini_cli", "cursor", "generic"}
+
+
 def _default_client(client: str | None) -> str:
-    val = (client or os.environ.get("ACW_CLIENT") or "antigravity").strip().lower()
-    return val if val in {"antigravity", "codex"} else "antigravity"
+    val = (client or os.environ.get("ACW_CLIENT") or "").strip().lower()
+    return val if val in _KNOWN_CLIENTS else "generic"
 
 
 @mcp.tool(title="Skill Discovery", meta=SEARCH_UI_META)
@@ -116,6 +119,60 @@ def search_skills(
     eff_limit = limit if (isinstance(limit, int) and limit > 0) else (5 if scope_norm == "plan" else 3)
 
     t0 = time.perf_counter()
+    inst_paths = InstancePaths.resolve(VAULT)
+    if inst_paths.retrieval_db.is_file() and not (VAULT / "output/inventory.sqlite").is_file():
+        from capwiki.core.engine import CapWikiEngine
+
+        eng_res = CapWikiEngine(inst_paths).search(
+            query,
+            client=eff_client,
+            scope=scope_norm,
+            requested=requested,
+            excluded=excluded,
+            top_k=eff_limit,
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        items = [
+            {
+                "name": it["name"],
+                "provenance": "MEM" if it.get("memory_boost", 0.0) > 0 else it.get("tier", "CORE").upper(),
+                "state": "memory_recall" if it.get("memory_boost", 0.0) > 0 else "candidate",
+                "reason": it.get("description") or it.get("reason", ""),
+                "canonicalId": it.get("canonical_id", ""),
+            }
+            for it in eng_res["items"][:eff_limit]
+        ]
+        activity = {
+            "state": "empty" if eng_res["abstained"] else "found",
+            "backend": f"capwiki-{eng_res['retrieval_mode']}",
+            "latency_ms": elapsed_ms,
+            "query": query or "(nessuna query)",
+            "items": [
+                {
+                    "name": it["name"],
+                    "tier": it["provenance"],
+                    "state": it["state"],
+                    "description": it["reason"],
+                    "canonical_id": it["canonicalId"],
+                }
+                for it in items
+            ],
+            "workflow": None,
+        }
+        run_obj: dict[str, Any] = {
+            "id": f"run-{int(time.time() * 1000)}",
+            "query": query or "(nessuna query)",
+            "state": activity["state"],
+            "backend": activity["backend"],
+            "latencyMs": elapsed_ms,
+            "items": items,
+        }
+        md = render_markdown(activity, variant="unified", scope=scope_norm)
+        return CallToolResult(
+            content=[TextContent(type="text", text=md)],
+            structuredContent={"run": run_obj},
+        )
+
     ensure_fresh_inventory(VAULT)
     reg = Registry(VAULT / "output/inventory.sqlite")
     try:
@@ -342,18 +399,38 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
     )
 
 
+def _lookup_skill_sha(skill: str, paths: InstancePaths) -> str:
+    if not paths.retrieval_db.is_file():
+        return ""
+    import sqlite3
+
+    conn = sqlite3.connect(paths.retrieval_db, timeout=10)
+    try:
+        row = conn.execute(
+            "SELECT sha256 FROM cap_fts WHERE canonical_id = ? OR name = ? LIMIT 1",
+            (skill, skill),
+        ).fetchone()
+        return str(row[0]) if row else ""
+    except sqlite3.Error:
+        return ""
+    finally:
+        conn.close()
+
+
 @mcp.tool(title="Record Skill Feedback")
-def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown") -> dict[str, Any]:
+def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown", query: str = "") -> dict[str, Any]:
     """Record explicit skill usage feedback (used/useful/ignored) into SkillMemoryStore and legacy ledger."""
     if not _telemetry_enabled():
         return {"skipped": True, "reason": "CAPABILITY_WIKI_NO_TELEMETRY=1"}
     from capwiki.memory.store import SkillMemoryStore
 
+    paths = InstancePaths.resolve(VAULT)
+    sha = _lookup_skill_sha(skill, paths)
     mem_event = "outcome_negative" if outcome == "ignored" else "outcome_positive"
-    SkillMemoryStore(InstancePaths.resolve(VAULT).usage_log).record(
-        skill, event=mem_event, query="", content_sha256=""
+    SkillMemoryStore(paths.usage_log).record(
+        skill, event=mem_event, query=query, content_sha256=sha
     )
-    return record_usage_event(VAULT, skill, "selected", tier=tier, outcome=outcome)
+    return record_usage_event(VAULT, skill, "selected", tier=tier, outcome=outcome, task=query)
 
 
 def main() -> None:

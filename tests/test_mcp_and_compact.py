@@ -98,9 +98,13 @@ class McpAndCompactTests(unittest.TestCase):
     def test_default_client_env_var(self):
         with patch.dict(os.environ, {"ACW_CLIENT": "codex"}):
             self.assertEqual(_default_client(None), "codex")
+        with patch.dict(os.environ, {"ACW_CLIENT": "cursor"}):
+            self.assertEqual(_default_client(None), "cursor")
+        with patch.dict(os.environ, {"ACW_CLIENT": "unknown_client"}):
+            self.assertEqual(_default_client(None), "generic")
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("ACW_CLIENT", None)
-            self.assertEqual(_default_client(None), "antigravity")
+            self.assertEqual(_default_client(None), "generic")
 
     def test_search_skills_includes_real_memory_recalls(self):
         mem = [{"name": "simple-helper", "tier": "MEM", "reason": "Memory: used 3x in last 30d"}]

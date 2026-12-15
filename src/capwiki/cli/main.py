@@ -77,13 +77,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "init":
+        from capwiki.adapters.registry import ALL_ADAPTERS
+
         paths.ensure_dirs()
         init_obsidian_vault(paths)
         home = Path(args.home) if args.home else Path.home()
         runtimes = detect_all_runtimes(home)
         cfg = CapWikiConfig.load(paths.config_file)
+        if not cfg.sources:
+            discovered_sources = []
+            for adapter in ALL_ADAPTERS:
+                discovered_sources.extend(adapter.discover_sources(home))
+            cfg.sources = discovered_sources
         cfg.save(paths.config_file)
-        print(f"CapWiki initialized at {paths.root} ({len(runtimes)} runtime(s) detected)")
+        sync_summary = CapWikiEngine(paths, config=cfg).scan_and_sync(home=home)
+        print(
+            f"CapWiki initialized at {paths.root} "
+            f"({len(runtimes)} runtime(s) detected, {sync_summary['skills_indexed']} skill(s) indexed, "
+            f"provider={sync_summary['provider']})"
+        )
         return 0
 
     if args.command in ("scan", "sync"):

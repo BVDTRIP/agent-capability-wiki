@@ -61,5 +61,12 @@
     "commands/wiki-query.md": "514c57d3d5c7a7d214fa5634a845ccd36b99f746039250e8013b138d76ec40ce",
     "skills/llm-wiki/SKILL.md": "e7893d31b5e32271d2e3399d5ff8686236812827ab10f6b6d575396915d9b368"
   },
-  "installed_variant_review": "Compared line-by-line with pinned upstream: version and skill/agent/command metadata, README install example only. Preserved installed variant rather than silently updating."
+  "installed_variant_review": "Compared line-by-line with pinned upstream: version and skill/agent/command metadata, README install example only. Preserved installed variant rather than silently updating.",
+  "portable_patches": {
+    "skills/llm-wiki/scripts/wiki_search.py": {
+      "base_sha256": "42de7b71f84fdb32d4ba8869255fd34ac956ecb9a63e1bcf6cead1623f0decfa",
+      "packaged_sha256": "c6de1ba586790d0a726000b46cfe7bad92fc436950bdb1229ab60bb9c65b8a49",
+      "change": "Reject redirected Markdown paths before scoring"
+    }
+  }
 }

@@ -17,6 +17,7 @@ import json
 import math
 import re
 import sys
+import stat
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -39,9 +40,16 @@ def tokenize(text: str) -> list[str]:
     ]
 
 
+def _redirected(path: Path) -> bool:
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 def load_docs(vault: Path) -> list[dict]:
     wiki = vault / "wiki"
-    if not wiki.exists():
+    if not wiki.exists() or wiki.resolve() != wiki.absolute() or _redirected(wiki):
         raise SystemExit(f"[error] {wiki} not found")
     docs = []
     for md in sorted(wiki.rglob("*.md")):
@@ -49,6 +57,13 @@ def load_docs(vault: Path) -> list[dict]:
         if rel.name in {"index.md", "log.md"}:
             continue
         if any(part.startswith(".") for part in rel.parts):
+            continue
+        try:
+            if not md.resolve(strict=True).is_relative_to(wiki.resolve()):
+                continue
+            if any(_redirected(p) for p in (md, *md.parents) if p.is_relative_to(wiki)):
+                continue
+        except (OSError, RuntimeError):
             continue
         text = md.read_text(encoding="utf-8", errors="replace")
         tokens = tokenize(text)

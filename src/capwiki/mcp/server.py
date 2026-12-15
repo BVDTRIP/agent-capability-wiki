@@ -112,6 +112,7 @@ def search_skills(
     requested: list[str] | None = None,
     excluded: list[str] | None = None,
     fusion: Literal["rrf", "weighted_linear"] = "rrf",
+    context: Annotated[str, Field(description="Optional project stack or domain hint; not an explicit skill request.")] = "",
 ) -> CallToolResult:
     """Search local Agent Capability Wiki skills and render the unified Astryx Skill Discovery UI.
 
@@ -129,7 +130,7 @@ def search_skills(
         from capwiki.core.engine import CapWikiEngine
 
         raw = CapWikiEngine(inst_paths).route_discovery(
-            query, client=eff_client, requested=requested, excluded=excluded, limit=eff_limit, fusion=fusion,
+            query, client=eff_client, requested=requested, excluded=excluded, limit=eff_limit, fusion=fusion, context=context,
         )
         memory_items = []
     else:
@@ -138,10 +139,10 @@ def search_skills(
             catalog = (load_codex_catalog(Path.home() / ".codex/config.toml")
                        if eff_client == "codex" else load_antigravity_catalog())
             payload = {"task": query, "requested": requested or [], "excluded": excluded or [],
-                       "discover_additional": True}
+                       "discover_additional": True, "context": context}
             raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
                                    limit=eff_limit, client_catalog=catalog)
-            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2)
+            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2, context=context)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     raw["backend_used"] = "capability-wiki"
@@ -164,7 +165,8 @@ def search_skills(
                 "name": it["name"],
                 "provenance": "MEM" if it.get("source") == "memory" else it.get("tier", "CORE"),
                 "state": it["state"],
-                "reason": it.get("description") or it.get("reason", ""),
+                "reason": it.get("reason") or it.get("description", ""),
+                "matchedDomain": it.get("matched_domain"),
                 "canonicalId": it.get("canonical_id", ""),
                 "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
             }

@@ -164,10 +164,48 @@ def advisory_report(vault, *, days=30, promote_threshold=5, hot_skills=()):
     }
 
 
-def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None):
-    """Return real previously used skills matching query tokens from feedback-usage.jsonl."""
-    q_tokens = {t for t in re.findall(r"[a-z0-9]+", (query or "").casefold()) if len(t) >= 3}
-    if not q_tokens or limit <= 0:
+from capwiki.core.context_reranker import FUNCTION_STOPWORDS, LOW_SPECIFICITY_TOKENS, classify_task_context
+
+GENERIC_MEMORY_STOPWORDS = (
+    FUNCTION_STOPWORDS
+    | LOW_SPECIFICITY_TOKENS
+    | frozenset({
+        "architecture", "audit", "check", "client", "code", "completion", "config", "context",
+        "dashboard", "debug", "debugging", "design", "desktop", "domain", "engine", "engineering",
+        "fix", "frontend", "guide", "hardening", "implementation", "local", "memory", "model",
+        "module", "page", "plan", "planning", "plugin", "plugins", "production", "project", "qa",
+        "query", "release", "report", "review", "router", "runtime", "schema", "search", "server",
+        "session", "skill", "skills", "source", "spec", "state", "status", "step", "sync",
+        "system", "task", "test", "testing", "tests", "tool", "ui", "update", "usage", "user",
+        "validation", "verification", "verify", "visual", "web", "workflow",
+    })
+)
+
+
+
+def memory_match(query, historical_task, skill, *, context="", min_task_overlap=2):
+    """Require specific overlap and reject incoherent historical domains."""
+    def specific(text):
+        return {token for token in re.findall(r"[^\W_]+", (text or "").casefold())
+                if len(token) >= 3 and token not in GENERIC_MEMORY_STOPWORDS}
+    current = specific(f"{query or ''} {context or ''}")
+    slug = specific(str(skill).rsplit("/", 1)[-1].removeprefix("skill::"))
+    historical = specific(historical_task)
+    slug_hits = len(current & slug)
+    task_hits = len(current & historical)
+    if not slug_hits and task_hits < min_task_overlap:
+        return 0
+    domains = {d for d, _ in classify_task_context(query, context=context).primary_domains}
+    if not slug_hits and domains and historical_task:
+        previous = {d for d, _ in classify_task_context(historical_task).primary_domains}
+        if previous and not (domains & previous):
+            return 0
+    return slug_hits * 3 + task_hits
+
+
+def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None, context=""):
+    """Recall recent real usage, optionally requiring current revision bindings."""
+    if limit <= 0:
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     agg = {}
@@ -180,9 +218,15 @@ def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None):
             continue
         try:
             ts = datetime.fromisoformat(rec["recorded_at"].replace("Z", "+00:00"))
-        except Exception:
+            if ts.tzinfo is None or ts < cutoff:
+                continue
+        except (KeyError, ValueError, TypeError):
             continue
-        if ts < cutoff:
+        task = rec.get("task") or ""
+        if task.startswith("read_skill:"):
+            task = ""
+        overlap = memory_match(query, task, skill, context=context)
+        if not overlap:
             continue
         if validate is not None:
             cid, digest = rec.get("canonical_id"), rec.get("content_sha256")
@@ -194,24 +238,14 @@ def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None):
             if not bindings[key]:
                 continue
             skill = cid
-        entry = agg.setdefault(skill, {"uses": 0, "tokens": set(re.findall(r"[a-z0-9]+", skill.casefold()))})
+        entry = agg.setdefault(skill, {"uses": 0, "overlap": 0})
         if validate is not None:
             entry["binding"] = bindings[key]
         entry["uses"] += 1
-        entry["tokens"].update(t for t in re.findall(r"[a-z0-9]+", (rec.get("task") or "").casefold()) if len(t) >= 3)
-
-    scored = []
-    for skill, info in agg.items():
-        overlap = len(q_tokens & info["tokens"])
-        if overlap > 0:
-            scored.append((overlap, info["uses"], skill))
-    scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        entry["overlap"] = max(entry["overlap"], overlap)
+    scored = sorted(agg, key=lambda skill: (-agg[skill]["overlap"], -agg[skill]["uses"], skill))
     return [
-        {
-            "name": skill,
-            **agg[skill].get("binding", {}),
-            "tier": "MEM",
-            "reason": f"Memoria: usata {uses}x negli ultimi {days}g",
-        }
-        for _, uses, skill in scored[:limit]
+        {"name": skill, **agg[skill].get("binding", {}), "tier": "MEM",
+         "reason": f"Contextual memory: used {agg[skill]['uses']}x in the last {days} days"}
+        for skill in scored[:limit]
     ]

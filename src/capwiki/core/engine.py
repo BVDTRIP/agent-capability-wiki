@@ -330,7 +330,7 @@ class CapWikiEngine:
         return self.config
 
     def route_discovery(self, query: str, *, client="generic", requested=None, excluded=None,
-                        fusion="rrf", limit=3):
+                        fusion="rrf", limit=3, context=""):
         """Use the original structured router, with revision-bound ranking as an extension."""
         from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
         from capwiki.core.inventory import open_inventory
@@ -358,12 +358,12 @@ class CapWikiEngine:
             vector_failure = f"failed:{type(exc).__name__}"
         try:
             ranker = VerifiedRanking(query=query, provider=self.provider, vectors=vectors,
-                                     model=self._embedding_identity(), memory=self.memory, fusion=fusion)
+                                     model=self._embedding_identity(), memory=self.memory, fusion=fusion, context=context)
             with closing(open_inventory(self.paths.root, config=self._active_config())) as reg, closing(WikiIndex(self.paths.root, reg, catalog)) as index:
                 index.ensure()
                 raw = route(reg, self.paths.capabilities_dir, query, explicit_names=requested,
                             limit=limit, excluded_names=excluded, client_catalog=catalog,
-                            wiki_index=index, rank_candidates=ranker)
+                            wiki_index=index, rank_candidates=ranker, context=context)
             return {**raw, "retrieval_mode": ranker.mode, "semantic_status": vector_failure or ranker.semantic_status,
                     "provider": self.provider.name}
         finally:
@@ -419,11 +419,11 @@ class CapWikiEngine:
     def search(
         self, query: str, *, client: str = "generic", scope: Literal["task", "plan"] = "task",
         requested: list[str] | None = None, excluded: list[str] | None = None,
-        fusion: Literal["rrf", "weighted_linear"] = "rrf", top_k: int | None = None,
+        fusion: Literal["rrf", "weighted_linear"] = "rrf", top_k: int | None = None, context: str = "",
     ) -> dict:
         limit = top_k if top_k is not None else (3 if scope == "task" else 5)
         raw = self.route_discovery(query, client=client, requested=requested, excluded=excluded,
-                                   fusion=fusion, limit=limit)
+                                   fusion=fusion, limit=limit, context=context)
         items = []
         seen = set()
         for request in raw["requested"]:
@@ -443,7 +443,9 @@ class CapWikiEngine:
                 continue
             seen.add(candidate["canonical_id"])
             items.append(self._skill_projection(matches[0], score=candidate["ranking_score"],
-                                                 boost=candidate["memory_boost"], reason=candidate["ranking_reason"]))
+                                                 boost=candidate["memory_boost"], reason=candidate.get("reason") or candidate["ranking_reason"]))
+            items[-1]["ranking_reason"] = candidate["ranking_reason"]
+            items[-1]["matched_domain"] = candidate.get("matched_domain")
         items = items[:limit]
         # Preserve unavailable-source diagnostics, but never let them outrank or load as active skills.
         items.extend(self._unavailable_snapshots(query, requested or [], raw["excluded"], limit - len(items)))

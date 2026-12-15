@@ -20,7 +20,7 @@ MemoryEventType = Literal[
 _EVENT_WEIGHTS: dict[str, float] = {
     "discovered": 0.0,
     "selected": 0.0,
-    "loaded": 0.01,
+    "loaded": 0.0,  # Reading instructions is not evidence of use.
     "used": 0.04,
     "outcome_positive": 0.08,
     "outcome_negative": -0.10,
@@ -102,9 +102,9 @@ class SkillMemoryStore:
                 out.append(row)
         return out
 
-    def effective_score(self, canonical_id: str, *, query: str, current_sha256: str) -> float:
+    def effective_score(self, canonical_id: str, *, query: str, current_sha256: str, context: str = "") -> float:
         now = datetime.now(timezone.utc)
-        q_terms = {t for t in query.casefold().split() if len(t) >= 3}
+        from capwiki.core.feedback import memory_match
         total = 0.0
         for row in self._read_entries():
             if row.get("canonical_id") != canonical_id:
@@ -114,8 +114,7 @@ class SkillMemoryStore:
             base_w = _EVENT_WEIGHTS.get(row.get("event", ""), 0.0)
             if base_w == 0.0:
                 continue
-            row_terms = {t for t in (row.get("query") or "").casefold().split() if len(t) >= 3}
-            if q_terms and row_terms and not (q_terms & row_terms):
+            if not memory_match(query, row.get("query") or "", canonical_id, context=context, min_task_overlap=1):
                 continue
             try:
                 ts = datetime.fromisoformat(row["timestamp"])

@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from capwiki.core.client_inventory import resolve_resource, resource_kind
+from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates, score_candidate
 from capwiki.core.native_retrieval import blend, search
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
 from capwiki.core.wiki_index import WikiIndex
@@ -153,14 +154,24 @@ def _content_terms(query):
     ]
 
 
-def recommendations(registry, documents, query, limit):
-    terms = _content_terms(query)
-    if not terms or limit <= 0:
+def recommendations(registry, documents, query, limit, context=""):
+    raw_terms = _content_terms(query)
+    task_ctx = classify_task_context(query, context=context or "")
+    expanded_clean = [
+        t for t in dict.fromkeys(raw_terms + task_ctx.expanded_terms)
+        if len(t) >= 2 and t not in STOPWORDS
+    ]
+    safe_terms = [sub for t in expanded_clean for sub in re.findall(r"[a-z0-9]+", t.casefold()) if len(sub) >= 2]
+    safe_terms = list(dict.fromkeys(safe_terms))
+    if not safe_terms or limit <= 0:
         return []
     connection = sqlite3.connect(":memory:")
     try:
-        # Keep the fields separate so the curated knowledge can be ablated.
-        connection.execute("CREATE VIRTUAL TABLE search USING fts5(name, description, summary, page UNINDEXED)")
+        connection.execute(
+            "CREATE VIRTUAL TABLE search USING fts5("
+            "name, description, summary, page UNINDEXED, "
+            "tokenize = 'porter unicode61 remove_diacritics 2')"
+        )
         rows = registry.db.execute("SELECT name, description, path FROM skills")
         records = {(row["name"], row["description"]) for row in rows
                    if registry.available_path(row["path"])}
@@ -169,27 +180,44 @@ def recommendations(registry, documents, query, limit):
             "INSERT INTO search VALUES (?, ?, ?, ?)",
             ((row["name"], row["description"], summary, page) for row, summary, page, _ in documents.values()),
         )
-        expression = " OR ".join(f'"{term}"' for term in terms)
+        expression = " OR ".join(f'"{term}"' for term in safe_terms)
         hits = connection.execute(
             "SELECT name, description, summary, page, bm25(search, 4, 1, 2) AS score FROM search "
             "WHERE search MATCH ? ORDER BY score, name, page",
             (expression,),
         )
-        results = {}
+        candidates = {}
         for name, description, summary, page, score in hits:
-            if name in results:
+            if name in candidates:
                 continue
-            if len(terms) >= 2 and not page:
+            if len(raw_terms) >= 2 and not page:
                 blob_tokens = set(re.findall(r"[^\W_]+", f"{name} {description} {summary}".casefold()))
-                matched_terms = sum(1 for t in terms if t in blob_tokens)
+                matched_terms = sum(1 for t in safe_terms if t in blob_tokens)
                 if matched_terms < 2 and score > -9.5:
                     continue
             if not registry.resolve([name])[0]["matches"]:
                 continue
-            results[name] = {"name": name, "wiki_page": page or None, "score": score}
-            if len(results) >= limit:
-                break
-        return list(results.values())
+            candidates[name] = {
+                "name": name,
+                "wiki_page": page or None,
+                "score": score,
+                "client_tier": 2,
+                "semantic_profile": build_semantic_profile(
+                    name=name,
+                    summary=f"{description} {summary}".strip(),
+                ),
+            }
+        reranked = rerank_candidates(task_ctx, list(candidates.values()))
+        out = []
+        for item in reranked[:limit]:
+            out.append({
+                "name": item["name"],
+                "wiki_page": item["wiki_page"],
+                "score": item["score"],
+                "matched_domain": item.get("matched_domain"),
+                "reason": item.get("reason"),
+            })
+        return out
     finally:
         connection.close()
 
@@ -308,6 +336,7 @@ def route(
     wiki_index=None,
     dedup=True,
     rank_candidates=None,
+    context="",
 ):
     if wiki_index is None and wiki_directory is not None and native_vault is None:
         directory = Path(wiki_directory).resolve()
@@ -322,7 +351,7 @@ def route(
                         registry, wiki_directory, query, explicit_names, limit,
                         client_catalog=client_catalog, excluded_names=excluded_names,
                         discover_additional=discover_additional, wiki_index=index,
-                        dedup=dedup, rank_candidates=rank_candidates,
+                        dedup=dedup, rank_candidates=rank_candidates, context=context,
                     )
     documents, diagnostics = knowledge(registry, wiki_directory) if wiki_index is None else ({}, [])
     aliases = wiki_index if wiki_index is not None else {}
@@ -451,8 +480,8 @@ def route(
         ranking_limit = limit + len(excluded_keys)
         ranked = (
             wiki_index.search(_content_terms(query), ranking_limit, excluded=excluded_keys, dedup=dedup,
-                              rank_candidates=rank_candidates, candidate_allowed=candidate_allowed)
-            if wiki_index is not None else recommendations(registry, documents, query, ranking_limit)
+                              rank_candidates=rank_candidates, candidate_allowed=candidate_allowed, query=query, context=context)
+            if wiki_index is not None else recommendations(registry, documents, query, ranking_limit, context=context)
         )
         filtered_query = " ".join(_content_terms(query))
         if native_vault is not None and documents and filtered_query and limit > 0:
@@ -530,6 +559,7 @@ def route_structured(
     wiki_index=None,
     dedup=True,
     rank_candidates=None,
+    context="",
 ):
     return route(
         registry,
@@ -545,6 +575,7 @@ def route_structured(
         wiki_index=wiki_index,
         dedup=dedup,
         rank_candidates=rank_candidates,
+        context=context or str(payload.get("context") or ""),
     )
 
 
@@ -569,8 +600,9 @@ def verified_skill_binding(reg, index, skill, excluded=()):
 class VerifiedRanking:
     """Optional embedding and usage ranking over the original WikiIndex candidates."""
 
-    def __init__(self, *, query, provider, vectors, model, memory, fusion):
+    def __init__(self, *, query, provider, vectors, model, memory, fusion, context=""):
         self.query = query
+        self.context = context
         self.provider = provider
         self.vectors = vectors
         self.model = model
@@ -584,9 +616,9 @@ class VerifiedRanking:
         from capwiki.core.feedback import recall_memory_skills
 
         candidates = {item["canonical_id"]: item for item in lexical}
-        best = max((-float(item["score"]) for item in lexical), default=1.0)
-        lexical_scores = {cid: max(1e-12, -float(item["score"])) / max(best, 1e-12)
-                          for cid, item in candidates.items()}
+        positive = {cid: -float(item["score"]) for cid, item in candidates.items() if float(item["score"]) < 0}
+        best = max(positive.values(), default=1.0)
+        lexical_scores = {cid: value / best for cid, value in positive.items()}
 
         def verified(cid):
             item = candidates.get(cid) or index.exact(cid)
@@ -614,7 +646,7 @@ class VerifiedRanking:
                 if canonical and canonical.get("digest") == revision and verified(cid) == revision:
                     revisions[cid] = revision
         result = HybridRetriever(vector_store=self.vectors, provider=self.provider).rank(
-            query=self.query, lexical_scores=lexical_scores, fusion=self.fusion,
+            query=" ".join(filter(None, (self.query, self.context))), lexical_scores=lexical_scores, fusion=self.fusion,
             top_k=max(50, limit * 3), abstention_min_score=0.001,
             eligible_ids=set(revisions), model=self.model, revisions=revisions,
         )
@@ -627,19 +659,24 @@ class VerifiedRanking:
                 return {"canonical_id": cid}
             return None
 
-        for item in recall_memory_skills(index.vault, self.query, limit=max(2, limit), validate=validate_memory):
+        for item in recall_memory_skills(index.vault, self.query, limit=max(2, limit), validate=validate_memory, context=self.context):
             cid = item["canonical_id"]
             scores.setdefault(cid, {"score": 0.0, "reason": "memory_recall"})
+        task_ctx = classify_task_context(self.query, context=self.context)
         output = []
         for cid, rank in scores.items():
             item = candidates[cid]
             digest = index._item_digest(item) if item.get("kind") == "skill" else None
-            boost = self.memory.effective_score(cid, query=self.query, current_sha256=digest) if digest else 0.0
-            score = round(rank["score"] + boost, 6)
+            boost = self.memory.effective_score(cid, query=self.query, current_sha256=digest, context=self.context) if digest else 0.0
+            utility, domain, reason = score_candidate(task_ctx, {**item, "score": item.get("bm25_score", 0.0)})
+            # Preserve optional semantic fusion and abstention, but do not let an
+            # RRF rank erase the original contextual specificity penalty.
+            contextual_weight = max(0.1, min(2.0, 1.0 + utility / 40.0))
+            score = round(rank["score"] * (contextual_weight if self.mode == "hybrid" else 1.0) + boost, 6)
             if rank["score"] == 0.0 and boost <= 0.0:
                 continue
             output.append({**item, "score": -score, "ranking_score": score, "memory_boost": boost,
-                           "ranking_reason": rank["reason"],
+                           "ranking_reason": rank["reason"], "reason": reason, "matched_domain": domain,
                            "lexical_score": rank.get("lexical_score", 0.0),
                            "semantic_score": rank.get("semantic_score", 0.0)})
         return sorted(output, key=lambda item: (item["score"], item["canonical_id"]))

@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 import yaml
@@ -82,6 +83,15 @@ def _normalize_target(target: str) -> str:
     return cleaned.lstrip("/")
 
 
+class WikiLinkTargets(frozenset[str]):
+    """Immutable batch-local normalization, retaining the original link rules."""
+
+    def __new__(cls, targets: Iterable[str]):
+        if isinstance(targets, cls):
+            return targets
+        return super().__new__(cls, (_normalize_target(target) for target in targets))
+
+
 def _collect_valid_targets(vault: Path) -> set[str]:
     wiki_dir = vault / "wiki"
     targets: set[str] = set()
@@ -114,7 +124,7 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str, str | Non
     return parsed, body, None
 
 
-def validate_wiki_card(path: Path, valid_targets: set[str]) -> dict[str, Any]:
+def validate_wiki_card(path: Path, valid_targets: set[str] | WikiLinkTargets) -> dict[str, Any]:
     try:
         raw_text = path.read_text(encoding="utf-8-sig")
     except OSError as exc:
@@ -176,7 +186,7 @@ def validate_wiki_card(path: Path, valid_targets: set[str]) -> dict[str, Any]:
         section for section in REQUIRED_SECTIONS if _normalize_heading(section) not in found_headings
     ]
 
-    normalized_valid = {_normalize_target(t) for t in valid_targets}
+    normalized_valid = WikiLinkTargets(valid_targets)
     body_without_code = _FENCED_CODE_RE.sub("", body)
     wikilinks: list[str] = []
     broken_links: list[str] = []
@@ -222,7 +232,7 @@ def _is_auto_migrated_stub(raw_text: str, frontmatter: dict[str, Any]) -> bool:
 
 def audit_existing_cards(vault: Path) -> dict[str, Any]:
     cap_dir = vault / "wiki" / "entities" / "capabilities"
-    valid_targets = _collect_valid_targets(vault)
+    valid_targets = WikiLinkTargets(_collect_valid_targets(vault))
     buckets: dict[str, list[str]] = {
         "curated_complete": [],
         "curated_needs_upgrade": [],
@@ -262,7 +272,7 @@ def audit_existing_cards(vault: Path) -> dict[str, Any]:
     }
 
 
-def _format_link_or_plain(target: str, normalized_valid: set[str]) -> str:
+def _format_link_or_plain(target: str, normalized_valid: WikiLinkTargets) -> str:
     norm = _normalize_target(target)
     if norm in normalized_valid:
         return f"[[{norm}]]"
@@ -283,12 +293,12 @@ def render_v2_card(
     item: dict[str, Any],
     carbon_data: dict[str, Any] | None,
     relations: list[str],
-    valid_targets: set[str],
+    valid_targets: set[str] | WikiLinkTargets,
     extracted: dict[str, Any],
 ) -> str:
     carbon = carbon_data or {}
     ext = extracted or {}
-    normalized_valid = {_normalize_target(t) for t in valid_targets}
+    normalized_valid = WikiLinkTargets(valid_targets)
 
     name = str(item.get("name") or item.get("capability") or item.get("canonical_id") or "unknown").strip()
     canonical_id = str(item.get("canonical_id") or name).strip()

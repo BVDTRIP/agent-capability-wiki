@@ -13,7 +13,7 @@ from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
 from capwiki.core.document_ingestion import DocumentIngestion
 from capwiki.core.inventory import configured_sources, ensure_fresh_inventory
-from capwiki.core.phase0_batch import process_batch_curate, sync_incremental
+from capwiki.core.phase0_batch import get_status, process_batch_curate, sync_incremental
 from capwiki.core.source_policy import SourcePolicy, absolute_path
 from capwiki.memory.store import MemoryEventType, SkillMemoryStore
 from capwiki.obsidian.lint import lint_vault
@@ -215,6 +215,13 @@ class CapWikiEngine:
                         "vectors_updated": 0, "provider": self.provider.name}
             if not batch["remaining"] or not batch["claimed"]:
                 break
+
+        queue = get_status(self.paths.root / "output/phase0-queue.sqlite")
+        if queue["in_progress"] or queue["pending"] or queue["pending_update"] or queue["failed"]:
+            return {"scan_complete": False,
+                    "source_errors": [{"error": "incomplete_curation_queue", "active_batches": queue["active_batches"]}],
+                    "skills_indexed": 0, "cards_written": cards_written, "cards_removed": 0,
+                    "vectors_updated": 0, "provider": self.provider.name}
 
         # Missing cards are never deleted automatically. The complete scan
         # below invalidates absent retrieval entries, not the knowledge files.
@@ -505,6 +512,7 @@ class CapWikiEngine:
             "instance": str(self.paths.root),
             "lint": lint,
             "ingestion": self.ingestion_status(),
+            "curation_queue": get_status(self.paths.root / "output/phase0-queue.sqlite"),
             "runtimes_detected": runtimes,
             "semantic_provider_active": self.provider.name,
             "semantic_providers_available": available_providers,

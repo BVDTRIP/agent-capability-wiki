@@ -135,3 +135,22 @@ def test_detects_broken_wikilinks(tmp_path: Path):
     assert result["status"] == "INVALID"
     assert "non-existent-page" in result["broken_links"]
     assert "entities/capabilities/valid-target" not in result["broken_links"]
+
+
+def test_batch_target_snapshot_preserves_render_and_validation(tmp_path):
+    from capwiki.core.phase0_schema import WikiLinkTargets
+
+    raw = {" /entities/capabilities/reef.md|alias ", r"entities\capabilities\tide.md#heading", "double.md.md"}
+    snapshot = WikiLinkTargets(raw)
+    assert WikiLinkTargets(snapshot) is snapshot
+    item = {"name": "sample", "canonical_id": "skill::sample", "source_path": "synthetic/SKILL.md", "digest": "fixture"}
+    options = dict(item=item, carbon_data=None, relations=["entities/capabilities/reef", "entities/capabilities/tide"],
+                   extracted={"description": "See [[double.md.md]] and [[missing]]."})
+    expected = render_v2_card(valid_targets=raw, **options)
+    assert render_v2_card(valid_targets=snapshot, **options) == expected
+    card = _write_card(tmp_path / "sample.md", expected)
+    validation = validate_wiki_card(card, raw)
+    assert validation == validate_wiki_card(card, snapshot)
+    assert validation["broken_links"] == ["missing"]
+    raw.clear()
+    assert validate_wiki_card(card, snapshot) == validation

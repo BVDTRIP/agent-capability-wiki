@@ -77,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
     p_doc.add_argument("--home", help="Override home directory")
+    p_requeue = sub.add_parser("requeue-batch", help="Recover an explicitly identified abandoned curation batch")
+    p_requeue.add_argument("batch_id", help="Batch ID reported by doctor")
+    p_requeue.add_argument("--apply", action="store_true", help="Apply only after confirming the old worker is stopped")
     sub.add_parser("lint", help="Lint Obsidian wikilinks")
     sub.add_parser("backup", help="Create a SHA-256 verified backup zip")
 
@@ -135,6 +138,12 @@ def main(argv: list[str] | None = None) -> int:
         summary = engine.scan_and_sync(home=home)
         print(json.dumps(summary, indent=2))
         return 0 if summary["scan_complete"] else 1
+
+    if args.command == "requeue-batch":
+        from capwiki.core.phase0_batch import requeue_batch
+
+        print(json.dumps(requeue_batch(paths.root / "output/phase0-queue.sqlite", args.batch_id, dry_run=not args.apply), indent=2))
+        return 0
 
     if args.command == "search":
         engine = CapWikiEngine(paths)

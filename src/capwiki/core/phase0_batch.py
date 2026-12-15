@@ -20,6 +20,7 @@ from capwiki.core.source_policy import SourcePolicy, is_reparse_point
 from capwiki.core.phase0_inventory import build_canonical_inventory, init_queue_db
 from capwiki.core.phase0_schema import (
     NOT_DECLARED,
+    WikiLinkTargets,
     _collect_valid_targets,
     render_v2_card,
     validate_wiki_card,
@@ -170,24 +171,29 @@ def commit_batch(
     db_path: Path,
     batch_id: str,
     results: list[dict[str, Any]],
-    valid_targets: set[str] | None = None,
+    valid_targets: set[str] | WikiLinkTargets | None = None,
 ) -> dict[str, Any]:
     """Validate written cards, update queue statuses (DONE/FAILED), and checkpoint."""
     vault = Path(vault)
     db_path = Path(db_path)
     now = _now_iso()
 
-    targets = valid_targets if valid_targets is not None else _collect_valid_targets(vault)
+    targets = WikiLinkTargets(valid_targets if valid_targets is not None else _collect_valid_targets(vault))
 
     done_count = 0
     failed_count = 0
     failures: list[dict[str, Any]] = []
     outcomes: list[tuple[str, str, str]] = []  # (canonical_id, status, reason)
+    bindings = {}
+    seen = set()
 
     for res in results:
         cid = str(res.get("canonical_id") or "")
         if not cid:
             continue
+        if cid in seen:
+            raise ValueError("Duplicate result for canonical ID")
+        seen.add(cid)
         if res.get("preserved"):
             outcomes.append((cid, "PRESERVED", "unowned_or_edited_card"))
             continue
@@ -207,6 +213,12 @@ def commit_batch(
             continue
 
         card_path = Path(card_path_raw)
+        if not card_path.resolve().is_relative_to(vault.resolve() / "wiki"):
+            reason = "card_path_outside_wiki"
+            outcomes.append((cid, "FAILED", reason))
+            failed_count += 1
+            failures.append({"canonical_id": cid, "reason": reason})
+            continue
         if not card_path.is_file():
             reason = f"card file not found: {card_path}"
             outcomes.append((cid, "FAILED", reason))
@@ -216,6 +228,8 @@ def commit_batch(
 
         validation = validate_wiki_card(card_path, valid_targets=targets)
         if validation["status"] == "VALID":
+            fields = validation["frontmatter"]
+            bindings[cid] = (fields["canonical_id"], fields["source_revision"], fields["source_path"], fields["kind"], fields["namespace"])
             outcomes.append((cid, "DONE", ""))
             done_count += 1
         else:
@@ -239,18 +253,42 @@ def commit_batch(
     try:
         conn.execute("BEGIN IMMEDIATE")
         _ensure_tables(conn)
+        rejected = False
         for cid, status, reason in outcomes:
+            current = conn.execute(
+                "SELECT batch_id,status,digest,source_path,kind,namespace FROM queue_items WHERE canonical_id=?", (cid,)
+            ).fetchone()
+            # A late worker must never complete, fail, or reclaim a different
+            # revision/batch. Identical terminal replays remain idempotent.
+            if not current or current[0] != batch_id or current[1] not in ("IN_PROGRESS", status):
+                rejected = True
+                if status == "DONE":
+                    done_count -= 1
+                if status != "FAILED":
+                    failed_count += 1
+                failures.append({"canonical_id": cid, "reason": "stale_or_unclaimed_result"})
+                continue
+            if status == "DONE" and bindings[cid] != (cid, *current[2:]):
+                done_count -= 1
+                failed_count += 1
+                status, reason = "FAILED", "card_revision_or_identity_mismatch"
+                failures.append({"canonical_id": cid, "reason": reason})
+            if current[1] != "IN_PROGRESS":
+                if status != current[1]:
+                    rejected = True
+                continue
             conn.execute(
                 """
                 UPDATE queue_items
-                SET status = ?, batch_id = ?, reason = ?, updated_at = ?
-                WHERE canonical_id = ?
+                SET status = ?, reason = ?, updated_at = ?
+                WHERE canonical_id = ? AND batch_id = ? AND status = 'IN_PROGRESS'
                 """,
-                (status, batch_id, reason, now, cid),
+                (status, reason, now, cid, batch_id),
             )
+        checkpoint_conflict = "IGNORE" if rejected else "REPLACE"
         conn.execute(
-            """
-            INSERT OR REPLACE INTO batch_checkpoints(
+            f"""
+            INSERT OR {checkpoint_conflict} INTO batch_checkpoints(
                 batch_id, committed_at, total, done, failed, details_json
             ) VALUES (?, ?, ?, ?, ?, ?)
             """,
@@ -475,7 +513,8 @@ def _atomic_write_text(path: Path, content: str) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
-def _publish_card(vault: Path, conn: sqlite3.Connection, path: Path, cid: str, content: str) -> str:
+def _publish_card(vault: Path, conn: sqlite3.Connection, path: Path, cid: str, content: str,
+                  *, batch_id: str, source_revision: str, source_path: str) -> str:
     """Only overwrite a card whose last generated bytes are still intact."""
     if not path.resolve().is_relative_to((vault / "wiki").resolve()) or not (vault / "wiki").resolve().is_relative_to(vault.resolve()):
         raise ValueError("card path escapes vault")
@@ -489,6 +528,11 @@ def _publish_card(vault: Path, conn: sqlite3.Connection, path: Path, cid: str, c
     digest = hashlib.sha256(data).hexdigest()
     with conn:
         conn.execute("BEGIN IMMEDIATE")
+        claim = conn.execute(
+            "SELECT batch_id,status,digest,source_path FROM queue_items WHERE canonical_id=?", (cid,)
+        ).fetchone()
+        if claim != (batch_id, "IN_PROGRESS", source_revision, source_path):
+            raise ValueError("stale_or_unclaimed_publication")
         owned = conn.execute("SELECT canonical_id,written_sha256 FROM generated_cards WHERE path=?", (relative,)).fetchone()
         if path.exists():
             if not path.is_file():
@@ -576,7 +620,7 @@ def process_batch_curate(
         batch_targets.add(rel)
         batch_targets.add(Path(rel).stem)
 
-    valid_targets = existing_targets | batch_targets
+    valid_targets = WikiLinkTargets(existing_targets | batch_targets)
 
     results: list[dict[str, Any]] = []
     cards_written = cards_preserved = 0
@@ -625,7 +669,8 @@ def process_batch_curate(
                     valid_targets=valid_targets,
                     extracted=extracted,
                 )
-                publication = _publish_card(vault, publication_db, card_path, cid, md_content)
+                publication = _publish_card(vault, publication_db, card_path, cid, md_content,
+                                            batch_id=batch_id, source_revision=item["digest"], source_path=item["source_path"])
                 cards_written += publication == "written"
                 cards_preserved += publication == "preserved"
                 if publication == "preserved":
@@ -746,6 +791,27 @@ def sync_incremental(vault: Path) -> dict[str, Any]:
     }
 
 
+def requeue_batch(db_path: Path, batch_id: str, *, dry_run: bool = True) -> dict[str, Any]:
+    """Recover a specifically identified abandoned claim; caller must stop its worker first."""
+    if not batch_id.strip():
+        raise ValueError("A specific batch ID is required")
+    result = {"batch_id": batch_id, "dry_run": dry_run, "eligible": 0, "requeued": 0}
+    if not db_path.is_file():
+        return result
+    with closing(sqlite3.connect(db_path, timeout=30)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        count = conn.execute(
+            "SELECT count(*) FROM queue_items WHERE batch_id=? AND status='IN_PROGRESS'", (batch_id,)
+        ).fetchone()[0]
+        result["eligible"] = count
+        if not dry_run:
+            result["requeued"] = conn.execute(
+                """UPDATE queue_items SET status='PENDING_UPDATE',batch_id='',reason='explicit_abandoned_batch_recovery',updated_at=?
+                WHERE batch_id=? AND status='IN_PROGRESS'""", (_now_iso(), batch_id)
+            ).rowcount
+    return result
+
+
 def get_status(db_path: Path) -> dict[str, Any]:
     """Return queue counts by status, kind, and recent checkpoints."""
     db_path = Path(db_path)
@@ -756,6 +822,7 @@ def get_status(db_path: Path) -> dict[str, Any]:
             "pending": 0,
             "pending_update": 0,
             "in_progress": 0,
+            "active_batches": [],
             "done": 0,
             "failed": 0,
             "by_kind": {},
@@ -774,6 +841,10 @@ def get_status(db_path: Path) -> dict[str, Any]:
             row["kind"]: row["n"]
             for row in conn.execute("SELECT kind, COUNT(*) AS n FROM queue_items GROUP BY kind ORDER BY kind")
         }
+        active_batches = [dict(r) for r in conn.execute(
+            """SELECT batch_id, count(*) AS items, min(updated_at) AS oldest_claim
+            FROM queue_items WHERE status='IN_PROGRESS' GROUP BY batch_id ORDER BY batch_id"""
+        )]
         checkpoints = [
             dict(r)
             for r in conn.execute(
@@ -790,6 +861,7 @@ def get_status(db_path: Path) -> dict[str, Any]:
         "pending": by_status.get("PENDING", 0),
         "pending_update": by_status.get("PENDING_UPDATE", 0),
         "in_progress": by_status.get("IN_PROGRESS", 0),
+        "active_batches": active_batches,
         "done": by_status.get("DONE", 0),
         "failed": by_status.get("FAILED", 0),
         "by_kind": by_kind,

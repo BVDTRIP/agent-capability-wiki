@@ -16,7 +16,7 @@ class SourceRoot(BaseModel):
 
 
 class SemanticConfig(BaseModel):
-    provider: Literal["lexical_only", "local_fastembed", "ollama", "openai_compat"] = "lexical_only"
+    provider: Literal["lexical_only", "local_hash", "local_fastembed", "ollama", "openai_compat"] = "lexical_only"
     model: str | None = None
     endpoint: str | None = None
     api_key_env: str | None = None

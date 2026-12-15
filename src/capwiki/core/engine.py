@@ -12,6 +12,7 @@ from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
 from capwiki.core.document_ingestion import DocumentIngestion
+from capwiki.core.phase0_binding import current_revision
 from capwiki.core.inventory import configured_sources, ensure_fresh_inventory
 from capwiki.core.phase0_batch import process_batch_curate, sync_incremental
 from capwiki.core.source_policy import SourcePolicy, absolute_path
@@ -38,6 +39,8 @@ def _slugify(name: str) -> str:
 
 def resolve_provider(cfg: CapWikiConfig) -> SemanticProvider:
     p = cfg.semantic.provider
+    if p == "local_hash":
+        return LocalHashEmbedProvider()
     if p == "local_fastembed":
         prov = FastEmbedProvider(model=cfg.semantic.model or "BAAI/bge-small-en-v1.5")
         return prov if prov.is_available() else LexicalOnlyProvider()
@@ -92,6 +95,16 @@ class CapWikiEngine:
             isinstance(self.provider, OllamaProvider) and not self.provider._local_endpoint()
         )
         return (not remote or self.config.semantic.remote_consent_granted) and self.provider.is_available()
+
+    def _embedding_identity(self) -> str:
+        endpoint = getattr(self.provider, "endpoint", "")
+        return json.dumps({
+            "schema": 1,
+            "provider": self.provider.name,
+            "model": getattr(self.provider, "model", None),
+            "dimension": getattr(self.provider, "dim", None),
+            "endpoint": hashlib.sha256(endpoint.encode("utf-8")).hexdigest(),
+        }, sort_keys=True)
 
     def _source_policy(self) -> SourcePolicy:
         sources = self.config.sources
@@ -244,17 +257,31 @@ class CapWikiEngine:
         embedding_policy = self._source_policy()
         authorized = [item for item in discovered.values()
                       if embedding_policy.status(item["source_path"]) == "available"]
+        embeddings = "unavailable"
         if authorized and self._semantic_available():
             vstore = VectorStore(self.paths.vectors_db)
             try:
+                model_identity = self._embedding_identity()
+                existing = vstore.identities()
                 to_embed = [
-                    it for it in authorized if vstore.get_sha(it["canonical_id"]) != it["sha256"]
+                    it for it in authorized
+                    if existing.get(it["canonical_id"]) != (it["sha256"], model_identity)
                 ]
                 if to_embed:
                     vecs = self.provider.embed([f"{it['name']} {it['description']} {it['body'][:500]}" for it in to_embed])
-                    for it, vec in zip(to_embed, vecs):
-                        vstore.upsert(it["canonical_id"], it["sha256"], self.provider.name, vec)
-                        vectors_updated += 1
+                    dimensions = {len(vector) for vector in vecs}
+                    expected_dim = getattr(self.provider, "dim", None)
+                    if (len(vecs) != len(to_embed) or len(dimensions) != 1
+                            or (expected_dim is not None and dimensions != {expected_dim})):
+                        raise ValueError("Embedding response does not match the authorized batch")
+                    vstore.upsert_many([
+                        (it["canonical_id"], it["sha256"], model_identity, vec)
+                        for it, vec in zip(to_embed, vecs)
+                    ])
+                    vectors_updated = len(to_embed)
+                embeddings = "ready"
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+                embeddings = "failed"
             finally:
                 vstore.close()
 
@@ -292,6 +319,7 @@ class CapWikiEngine:
             "scan_complete": True,
             "source_errors": [],
             "vectors_updated": vectors_updated,
+            "embedding_status": embeddings,
             "overlay_skills": overlay["skills_count"],
             "graph_nodes": graph["nodes_count"],
             "graph_edges": graph["edges_count"],
@@ -374,6 +402,10 @@ class CapWikiEngine:
 
         eligible_ids = {cid for cid, meta in all_rows.items() if meta["availability"] == "available"}
         vstore = VectorStore(self.paths.vectors_db) if eligible_ids and self._semantic_available() and self.paths.vectors_db.is_file() else None
+        revisions = {
+            cid: all_rows[cid]["sha256"] for cid in eligible_ids
+            if current_revision(all_rows[cid]["source_path"], all_rows[cid]["sha256"])
+        } if vstore is not None else None
         try:
             retriever = HybridRetriever(vector_store=vstore, provider=self.provider)
             ranked = retriever.rank(
@@ -383,6 +415,8 @@ class CapWikiEngine:
                 top_k=max(limit * 3, 10),
                 abstention_min_score=0.001,
                 eligible_ids=eligible_ids,
+                model=self._embedding_identity(),
+                revisions=revisions,
             )
         finally:
             if vstore is not None:

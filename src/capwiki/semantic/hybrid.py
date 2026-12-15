@@ -24,8 +24,22 @@ class HybridRetriever:
         rrf_k: int = 60,
         semantic_weight: float = 0.65,
         eligible_ids: set[str] | None = None,
+        model: str | None = None,
+        revisions: dict[str, str] | None = None,
     ) -> dict:
-        if self.vector_store is None or eligible_ids == set() or not self.provider.is_available():
+        raw_sem_hits = {}
+        if self.vector_store is not None and eligible_ids != set() and self.provider.is_available():
+            try:
+                query_vectors = self.provider.embed([query])
+                if len(query_vectors) != 1:
+                    raise ValueError("Unexpected query embedding count")
+                raw_sem_hits = dict(self.vector_store.search(
+                    query_vectors[0], top_k=max(top_k * 4, 20), allowed_ids=eligible_ids,
+                    model=model, revisions=revisions,
+                ))
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+                pass
+        if not raw_sem_hits:
             ordered = sorted(lexical_scores.items(), key=lambda x: x[1], reverse=True)
             items = [
                 {
@@ -45,12 +59,10 @@ class HybridRetriever:
                 "items": items,
             }
 
-        q_vec = self.provider.embed([query])[0]
-        raw_sem_hits = dict(self.vector_store.search(q_vec, top_k=max(top_k * 4, 20), allowed_ids=eligible_ids))
         sem_hits = {
             cid: score
             for cid, score in raw_sem_hits.items()
-            if cid in lexical_scores or score >= 0.25
+            if score > 0 and (cid in lexical_scores or score >= 0.25)
         }
         all_ids = set(lexical_scores.keys()) | set(sem_hits.keys())
 

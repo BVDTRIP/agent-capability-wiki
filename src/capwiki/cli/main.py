@@ -113,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             for adapter in ALL_ADAPTERS:
                 discovered_sources.extend(adapter.discover_sources(home))
             cfg.sources = discovered_sources
+            cfg.semantic.provider = "local_hash"
         cfg.save(paths.config_file)
         sync_summary = CapWikiEngine(paths, config=cfg).scan_and_sync(home=home)
         if not sync_summary["scan_complete"]:

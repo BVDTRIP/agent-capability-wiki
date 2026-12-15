@@ -98,3 +98,90 @@ def test_skill_memory_lifecycle_decay_invalidation_and_anti_distortion(tmp_path:
     assert export_path.is_file()
     mem.clear_memory()
     assert mem.effective_score("skill::new", query="legacy", current_sha256="sha_n") == 0.0
+
+def test_instance_vectors_rebuild_when_model_dimension_changes(tmp_path):
+    from capwiki.config.paths import InstancePaths
+    from capwiki.config.settings import CapWikiConfig, SourceRoot
+    from capwiki.core.engine import CapWikiEngine
+
+    root = tmp_path / "synthetic"
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        "---\nname: spectral-lag\ndescription: Measure spectral lag in river telemetry\n---\n# Workflow\nRead fixture.",
+        encoding="utf-8",
+    )
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    config = CapWikiConfig(sources=[SourceRoot(name="sample", path=str(root))])
+    first = CapWikiEngine(paths, config=config, provider=LocalHashEmbedProvider(dim=32))
+    assert first.scan_and_sync()["vectors_updated"] == 1
+    assert first.scan_and_sync()["vectors_updated"] == 0
+    second = CapWikiEngine(paths, config=config, provider=LocalHashEmbedProvider(dim=64))
+    assert second.search("spectral lag")["retrieval_mode"] == "degraded_lexical"
+    assert second.scan_and_sync()["vectors_updated"] == 1
+    assert second.search("spectral lag")["retrieval_mode"] == "hybrid"
+
+
+def test_invalid_embedding_batch_keeps_lexical_snapshot(tmp_path):
+    from capwiki.config.paths import InstancePaths
+    from capwiki.config.settings import CapWikiConfig, SourceRoot
+    from capwiki.core.engine import CapWikiEngine
+
+    class InvalidProvider(LocalHashEmbedProvider):
+        def embed(self, texts):
+            return [[float("nan")] * self.dim]
+
+    root = tmp_path / "synthetic"
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        "---\nname: kelp-sensor\ndescription: Calibrate benthic telemetry\n---\n# Workflow\nRead fixture.",
+        encoding="utf-8",
+    )
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    config = CapWikiConfig(sources=[SourceRoot(name="sample", path=str(root))])
+    engine = CapWikiEngine(paths, config=config, provider=InvalidProvider(dim=32))
+    report = engine.scan_and_sync()
+    assert report["scan_complete"] and report["vectors_updated"] == 0
+    assert report["embedding_status"] == "failed"
+    assert engine.search("benthic telemetry")["items"][0]["name"] == "kelp-sensor"
+
+
+def test_vector_batch_rejects_float32_overflow_atomically(tmp_path):
+    store = VectorStore(tmp_path / "vectors.sqlite")
+    try:
+        store.upsert("skill::old", "original", "model", [1.0, 0.0])
+        with pytest.raises(ValueError):
+            store.upsert_many([
+                ("skill::old", "changed", "model", [0.0, 1.0]),
+                ("skill::new", "new", "model", [1e100, 1.0]),
+            ])
+        assert store.identities() == {"skill::old": ("original", "model")}
+    finally:
+        store.close()
+
+
+def test_embedding_batch_rejects_wrong_declared_dimension(tmp_path):
+    from capwiki.config.paths import InstancePaths
+    from capwiki.config.settings import CapWikiConfig, SourceRoot
+    from capwiki.core.engine import CapWikiEngine
+
+    class WrongDimensionProvider(LocalHashEmbedProvider):
+        def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+    root = tmp_path / "synthetic"
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        "---\nname: tidal-calibration\ndescription: Calibrate tide gauges\n---\n# Workflow\nRead fixture.",
+        encoding="utf-8",
+    )
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    config = CapWikiConfig(sources=[SourceRoot(name="sample", path=str(root))])
+    engine = CapWikiEngine(paths, config=config, provider=WrongDimensionProvider(dim=32))
+    report = engine.scan_and_sync()
+    assert report["scan_complete"] and report["vectors_updated"] == 0
+    assert report["embedding_status"] == "failed"
+    store = VectorStore(paths.vectors_db)
+    try:
+        assert store.identities() == {}
+    finally:
+        store.close()

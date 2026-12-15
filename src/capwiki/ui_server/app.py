@@ -110,9 +110,19 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         body = await request.json()
+        if not isinstance(body, dict) or any(
+            body.get(key) is not None and (not isinstance(body[key], list)
+                                           or not all(isinstance(value, str) for value in body[key]))
+            for key in ("requested", "excluded")
+        ):
+            return JSONResponse({"error": "Invalid capability request"}, status_code=400)
+        if body.get("scope", "task") not in ("task", "plan") or body.get("fusion", "rrf") not in ("rrf", "weighted_linear"):
+            return JSONResponse({"error": "Invalid retrieval options"}, status_code=400)
         query = str(body.get("query", "")).strip()
         engine = CapWikiEngine(paths)
-        return JSONResponse(engine.search(query, scope=body.get("scope", "task"), fusion=body.get("fusion", "rrf")))
+        return JSONResponse(engine.search(query, scope=body.get("scope", "task"), fusion=body.get("fusion", "rrf"),
+                                          client=body.get("client", "generic"), requested=body.get("requested"),
+                                          excluded=body.get("excluded")))
 
     async def api_sync(request: Request) -> JSONResponse:
         if not _authorized(request):

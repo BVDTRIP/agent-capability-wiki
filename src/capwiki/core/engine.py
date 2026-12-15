@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -13,14 +12,12 @@ from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
 from capwiki.core.document_ingestion import DocumentIngestion
-from capwiki.core.phase0_binding import current_revision
 from capwiki.core.inventory import configured_sources, ensure_fresh_inventory
 from capwiki.core.phase0_batch import process_batch_curate, sync_incremental
 from capwiki.core.source_policy import SourcePolicy, absolute_path
 from capwiki.memory.store import MemoryEventType, SkillMemoryStore
 from capwiki.obsidian.lint import lint_vault
 from capwiki.obsidian.vault import init_obsidian_vault
-from capwiki.semantic.hybrid import HybridRetriever
 from capwiki.semantic.providers import (
     FastEmbedProvider,
     LexicalOnlyProvider,
@@ -30,13 +27,6 @@ from capwiki.semantic.providers import (
     SemanticProvider,
 )
 from capwiki.semantic.vector_store import VectorStore
-
-_SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
-
-
-def _slugify(name: str) -> str:
-    return _SAFE_SLUG_RE.sub("-", name.casefold()).strip("-") or "unnamed"
-
 
 def resolve_provider(cfg: CapWikiConfig) -> SemanticProvider:
     p = cfg.semantic.provider
@@ -327,143 +317,134 @@ class CapWikiEngine:
             "provider": self.provider.name,
         }
 
-    def search(
-        self,
-        query: str,
-        *,
-        client: str = "generic",
-        scope: Literal["task", "plan"] = "task",
-        requested: list[str] | None = None,
-        excluded: list[str] | None = None,
-        fusion: Literal["rrf", "weighted_linear"] = "rrf",
-        top_k: int | None = None,
-    ) -> dict:
+    def _active_config(self):
+        if self._source_override is not None and not self.paths.config_file.is_file():
+            return self.config.model_copy(update={"sources": self._source_override})
+        return self.config
+
+    def route_discovery(self, query: str, *, client="generic", requested=None, excluded=None,
+                        fusion="rrf", limit=3):
+        """Use the original structured router, with revision-bound ranking as an extension."""
+        from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.retrieval import VerifiedRanking, excluded_requests, route
+        from capwiki.core.wiki_index import WikiIndex
+
         self._refresh_config()
+        excluded = list(dict.fromkeys([*(excluded or []), *excluded_requests(query)]))
+        result = {"requested": [], "excluded": excluded, "recommendations": [], "diagnostics": [],
+                  "retrieval_mode": "degraded_lexical", "semantic_status": "unavailable", "provider": self.provider.name}
+        inventory = self.paths.root / "output/inventory.sqlite"
+        canonical = self.paths.root / "output/phase0-canonical-inventory.json"
+        if not (inventory.is_file() and canonical.is_file()):
+            if self.paths.retrieval_db.is_file():
+                result["diagnostics"].append({"status": "CANONICAL_INVENTORY_UNAVAILABLE", "reason": "sync_or_migration_required"})
+            return result
+        catalog = (load_codex_catalog(Path.home() / ".codex/config.toml") if client == "codex"
+                   else load_antigravity_catalog() if client == "antigravity" else None)
+        vectors = None
+        vector_failure = None
+        try:
+            if self.paths.vectors_db.is_file() and self._semantic_available():
+                vectors = VectorStore(self.paths.vectors_db)
+        except (OSError, sqlite3.Error) as exc:
+            vector_failure = f"failed:{type(exc).__name__}"
+        try:
+            ranker = VerifiedRanking(query=query, provider=self.provider, vectors=vectors,
+                                     model=self._embedding_identity(), memory=self.memory, fusion=fusion)
+            with closing(open_inventory(self.paths.root, config=self._active_config())) as reg, closing(WikiIndex(self.paths.root, reg, catalog)) as index:
+                index.ensure()
+                raw = route(reg, self.paths.capabilities_dir, query, explicit_names=requested,
+                            limit=limit, excluded_names=excluded, client_catalog=catalog,
+                            wiki_index=index, rank_candidates=ranker)
+            return {**raw, "retrieval_mode": ranker.mode, "semantic_status": vector_failure or ranker.semantic_status,
+                    "provider": self.provider.name}
+        finally:
+            if vectors is not None:
+                vectors.close()
+
+    def _unavailable_snapshots(self, query, requested, excluded, limit):
+        """Last-known metadata only, never a competing loadable retrieval backend."""
+        from capwiki.core.inventory import saved_source_states
+        from capwiki.core.retrieval import _content_terms
+        from capwiki.core.registry import normalized
+
+        if limit <= 0 or not self.paths.retrieval_db.is_file():
+            return []
+        words = _content_terms(query)
+        excluded = {normalized(x) for x in excluded}
+        requested = {normalized(x) for x in requested}
         policy = self._source_policy()
+        source_states = saved_source_states(self.paths.root)
+        items = []
+        with closing(sqlite3.connect(self.paths.retrieval_db, timeout=30)) as conn:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='cap_fts'").fetchone():
+                return []
+            rows = {}
+            if words:
+                expression = " OR ".join(f'"{word}"' for word in words)
+                rows = {r["canonical_id"]: dict(r) for r in conn.execute(
+                    "SELECT *, bm25(cap_fts, 10.0, 4.0, 1.0) AS rank FROM cap_fts WHERE cap_fts MATCH ? ORDER BY rank, canonical_id", (expression,))}
+            if requested:
+                for r in conn.execute("SELECT *, 0.0 AS rank FROM cap_fts"):
+                    if {normalized(r["name"]), normalized(r["canonical_id"])} & requested:
+                        rows.setdefault(r["canonical_id"], dict(r))
+            for meta in rows.values():
+                keys = {normalized(meta["name"]), normalized(meta["canonical_id"])}
+                if keys & excluded or policy.status(meta["source_path"], source_states=source_states) != "unavailable":
+                    continue
+                items.append({key: meta[key] for key in ("canonical_id", "name", "description", "tier", "sha256")} |
+                             {"availability": "unavailable", "usable": False, "score": max(0.0, -meta["rank"]),
+                              "memory_boost": 0.0, "reason": "last_known_unavailable"})
+                if len(items) >= limit:
+                    break
+        return items
+
+    def _skill_projection(self, match, *, score, boost=0.0, reason):
+        root = self._source_policy().matching_root(Path(match["path"]))
+        source = next((src for src in self._active_config().sources if absolute_path(src.path) == root), None)
+        return {"canonical_id": match["canonical_id"], "name": match["name"],
+                "description": match["description"], "sha256": match["digest"],
+                "tier": source.tier if source else "cold", "availability": "available", "usable": True,
+                "score": score, "memory_boost": boost, "reason": reason}
+
+    def search(
+        self, query: str, *, client: str = "generic", scope: Literal["task", "plan"] = "task",
+        requested: list[str] | None = None, excluded: list[str] | None = None,
+        fusion: Literal["rrf", "weighted_linear"] = "rrf", top_k: int | None = None,
+    ) -> dict:
         limit = top_k if top_k is not None else (3 if scope == "task" else 5)
-        excluded_set = {x.casefold() for x in (excluded or [])}
-        requested_set = {x.casefold() for x in (requested or [])}
-
-        def matches(values: set[str], cid: str, name: str) -> bool:
-            return cid.casefold() in values or name.casefold() in values or _slugify(name) in values
-
-        if not self.paths.retrieval_db.is_file():
-            return {
-                "query": query,
-                "client": client,
-                "scope": scope,
-                "retrieval_mode": "degraded_lexical",
-                "abstained": True,
-                "memory_applied": False,
-                "items": [],
-            }
-
-        conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            self._ensure_fts(conn)
-            all_rows = {
-                row["canonical_id"]: dict(row)
-                for row in conn.execute("SELECT canonical_id, name, description, sha256, tier, source_path FROM cap_fts").fetchall()
-            }
-            state_table = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_scan_state'"
-            ).fetchone()
-            source_states = dict(conn.execute("SELECT root, state FROM source_scan_state").fetchall()) if state_table else {}
-            for cid, meta in list(all_rows.items()):
-                state = policy.status(meta["source_path"], source_states=source_states)
-                if state in {"revoked", "unsafe"} or matches(excluded_set, cid, meta["name"]):
-                    del all_rows[cid]
-                else:
-                    meta["availability"] = state
-            tokens = [t for t in re.findall(r"[a-zA-Z0-9]{2,}", query.casefold())]
-            lexical_scores: dict[str, float] = {}
-            if tokens:
-                fts_q = " OR ".join(f'"{t}"' for t in tokens)
-                rows = conn.execute(
-                    "SELECT canonical_id, bm25(cap_fts, 10.0, 4.0, 1.0) AS rank_score FROM cap_fts WHERE cap_fts MATCH ? ORDER BY rank_score, canonical_id",
-                    (fts_q,),
-                )
-                for row in rows:
-                    if row["canonical_id"] in all_rows:
-                        lexical_scores[row["canonical_id"]] = max(1e-12, -float(row["rank_score"]))
-                    if len(lexical_scores) >= 50:
-                        break
-                # Normalize without flattening scores for common terms.
-                if lexical_scores:
-                    best = max(lexical_scores.values())
-                    lexical_scores = {cid: score / best for cid, score in lexical_scores.items()}
-        finally:
-            conn.close()
-
-        # Explicit requested skills get priority lexical boost unless excluded
-        for cid, meta in all_rows.items():
-            if matches(requested_set, cid, meta["name"]):
-                lexical_scores[cid] = lexical_scores.get(cid, 0.0) + 100.0
-
-        eligible_ids = {cid for cid, meta in all_rows.items() if meta["availability"] == "available"}
-        vstore = VectorStore(self.paths.vectors_db) if eligible_ids and self._semantic_available() and self.paths.vectors_db.is_file() else None
-        revisions = {
-            cid: all_rows[cid]["sha256"] for cid in eligible_ids
-            if current_revision(all_rows[cid]["source_path"], all_rows[cid]["sha256"])
-        } if vstore is not None else None
-        try:
-            retriever = HybridRetriever(vector_store=vstore, provider=self.provider)
-            ranked = retriever.rank(
-                query=query,
-                lexical_scores=lexical_scores,
-                fusion=fusion,
-                top_k=max(limit * 3, 10),
-                abstention_min_score=0.001,
-                eligible_ids=eligible_ids,
-                model=self._embedding_identity(),
-                revisions=revisions,
-            )
-        finally:
-            if vstore is not None:
-                vstore.close()
-
-        # Filter exclusions & apply SHA-256 validated memory boost
-        enriched: list[dict] = []
-        memory_applied = False
-        for item in ranked["items"]:
-            cid = item["canonical_id"]
-            meta = all_rows.get(cid)
-            if meta is None:
+        raw = self.route_discovery(query, client=client, requested=requested, excluded=excluded,
+                                   fusion=fusion, limit=limit)
+        items = []
+        seen = set()
+        for request in raw["requested"]:
+            matches = request.get("matches", [])
+            if "kind" not in request and request["status"] == "FOUND" and len(matches) == 1 and matches[0].get("canonical_id"):
+                match = matches[0]
+                if match["canonical_id"] not in seen:
+                    seen.add(match["canonical_id"])
+                    items.append(self._skill_projection(match, score=100.0, reason="explicit_verified"))
+        explicit_names = {item["name"].casefold() for item in items}
+        for candidate in raw["recommendations"]:
+            resolution = candidate.get("resolution") or {}
+            matches = resolution.get("matches", [])
+            if (candidate.get("kind") != "skill" or resolution.get("status") != "FOUND"
+                    or len(matches) != 1 or candidate["canonical_id"] in seen
+                    or candidate["name"].casefold() in explicit_names):
                 continue
-            mem_boost = (self.memory.effective_score(cid, query=query, current_sha256=meta["sha256"])
-                         if meta["availability"] == "available"
-                         and current_revision(meta["source_path"], meta["sha256"]) else 0.0)
-            if mem_boost != 0.0:
-                memory_applied = True
-            final_score = round(item["score"] + mem_boost, 6)
-            enriched.append(
-                {
-                    "canonical_id": cid,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "tier": meta["tier"],
-                    "sha256": meta["sha256"],
-                    "availability": meta["availability"],
-                    "usable": meta["availability"] == "available",
-                    "score": final_score,
-                    "memory_boost": mem_boost,
-                    "reason": item["reason"],
-                }
-            )
-        enriched.sort(key=lambda x: (x["score"], x["name"]), reverse=True)
-        final_items = enriched[:limit]
-
-        return {
-            "query": query,
-            "client": client,
-            "scope": scope,
-            "retrieval_mode": ranked["retrieval_mode"],
-            "provider": ranked["provider"],
-            "abstained": len(final_items) == 0,
-            "memory_applied": memory_applied,
-            "items": final_items,
-        }
+            seen.add(candidate["canonical_id"])
+            items.append(self._skill_projection(matches[0], score=candidate["ranking_score"],
+                                                 boost=candidate["memory_boost"], reason=candidate["ranking_reason"]))
+        items = items[:limit]
+        # Preserve unavailable-source diagnostics, but never let them outrank or load as active skills.
+        items.extend(self._unavailable_snapshots(query, requested or [], raw["excluded"], limit - len(items)))
+        return {"query": query, "client": client, "scope": scope, "retrieval_mode": raw["retrieval_mode"],
+                "provider": raw["provider"], "semantic_status": raw["semantic_status"], "abstained": not items,
+                "memory_applied": any(i["memory_boost"] != 0.0 for i in items), "items": items,
+                "requested": raw["requested"], "excluded": raw["excluded"], "diagnostics": raw["diagnostics"],
+                **({"workflow": raw["workflow"]} if scope == "plan" and "workflow" in raw else {})}
 
     def record_event(
         self,
@@ -487,9 +468,7 @@ class CapWikiEngine:
         if (not self.config.telemetry_enabled
                 or os.environ.get("CAPABILITY_WIKI_NO_TELEMETRY", "").strip().lower() in {"1", "true", "yes"}):
             return {"skipped": True, "reason": "telemetry_disabled"}
-        config = self.config
-        if self._source_override is not None and not self.paths.config_file.is_file():
-            config = config.model_copy(update={"sources": self._source_override})
+        config = self._active_config()
         if not (self.paths.root / "output/phase0-canonical-inventory.json").is_file():
             return {"skipped": True, "reason": "skill_not_verified"}
         with closing(open_inventory(self.paths.root, config=config)) as reg, closing(WikiIndex(self.paths.root, reg)) as index:

@@ -209,3 +209,24 @@ def test_instance_memory_preserves_legacy_bytes_and_exports_original_usage(tmp_p
     assert any(row.get("event") == "recommended" for row in rows)
     assert any(row.get("content_sha256") == "old-revision" for row in rows)
     assert any(row.get("content_sha256") == "new-revision" for row in rows)
+
+
+def test_invalid_or_irrelevant_query_embedding_reports_lexical_degradation(tmp_path):
+    class FixtureProvider(LocalHashEmbedProvider):
+        def embed(self, texts):
+            return self.response
+
+    provider = FixtureProvider(dim=2)
+    store = VectorStore(tmp_path / "vectors.sqlite")
+    try:
+        store.upsert("skill::reef", "rev", "fixture", [1.0, 0.0])
+        retriever = HybridRetriever(vector_store=store, provider=provider)
+        for response, status in (([[0.0, 1.0]], "no_relevant_hits"), ([[1.0, 0.0, 0.0]], "failed:ValueError")):
+            provider.response = response
+            ranked = retriever.rank(query="synthetic query", lexical_scores={"skill::reef": 0.5}, model="fixture")
+            assert ranked["retrieval_mode"] == "degraded_lexical"
+            assert ranked["semantic_status"] == status
+            assert ranked["items"][0]["reason"] == "lexical_only"
+            assert ranked["items"][0]["score"] == 0.5
+    finally:
+        store.close()

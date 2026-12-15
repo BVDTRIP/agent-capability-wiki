@@ -42,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     p_search = sub.add_parser("search", help="Search capabilities using lexical/hybrid retrieval + memory")
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("--scope", choices=["task", "plan"], default="task")
+    p_search.add_argument("--client", default="generic", choices=["generic", "codex", "antigravity", "cursor", "opencode", "claude_code", "gemini_cli"])
+    p_search.add_argument("--requested", action="append", help="Explicit requested capability (repeatable)")
+    p_search.add_argument("--excluded", action="append", help="Excluded capability (repeatable)")
     p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
     p_search.add_argument("--json", action="store_true", dest="as_json")
 
@@ -135,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "search":
         engine = CapWikiEngine(paths)
-        res = engine.search(args.query, scope=args.scope, fusion=args.fusion)
+        res = engine.search(args.query, scope=args.scope, fusion=args.fusion, client=args.client,
+                            requested=args.requested, excluded=args.excluded)
         if args.as_json:
             print(json.dumps(res, indent=2))
         else:

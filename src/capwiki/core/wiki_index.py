@@ -42,6 +42,7 @@ class WikiIndex:
     def __init__(self, vault, registry, catalog=None, overlay_path=None):
         self.vault = Path(vault)
         self.wiki = self.vault / "wiki"
+        self.wiki_base = self.vault.resolve() / "wiki"
         self.output = self.vault / "output"
         self.registry = registry
         self.client_sources = {}
@@ -140,6 +141,9 @@ class WikiIndex:
             for area, kind in AREAS.items():
                 for path in (self.wiki / area).rglob("*.md"):
                     relative = path.relative_to(self.wiki).as_posix()
+                    if not _is_within_authorized(path, [self.wiki_base]):
+                        diagnostics.append(relative)
+                        continue
                     old = existing.pop(relative, None)
                     revision = stamp(path)
                     if old and old["stamp"] == revision and not rebuild:
@@ -228,7 +232,8 @@ class WikiIndex:
     def _current_page(self, row):
         page = self.wiki / row["path"]
         try:
-            return page if stamp(page) == row["stamp"] else None
+            return page if (_is_within_authorized(page, [self.wiki_base])
+                            and stamp(page) == row["stamp"]) else None
         except OSError:
             return None
 
@@ -375,7 +380,8 @@ class WikiIndex:
         matches = (item.get("resolution") or {}).get("matches") or []
         return matches[0].get("digest") if matches and isinstance(matches[0], dict) else None
 
-    def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True):
+    def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True,
+               rank_candidates=None, candidate_allowed=None):
         if not words or limit <= 0:
             return []
         columns = ["name", "aliases", "summary", "body"]
@@ -386,7 +392,7 @@ class WikiIndex:
         expression = "{" + " ".join(columns) + "} : (" + " OR ".join(f'"{word}"' for word in words) + ")"
         excluded = set(excluded)
         caller_client = self.catalog.get("client") if isinstance(self.catalog, dict) else None
-        fetch_cap = max(limit * 6, 30) if (dedup or caller_client) else limit
+        fetch_cap = max(limit * 6, 50) if rank_candidates else max(limit * 6, 30) if (dedup or caller_client) else limit
         cursor = self.db.execute("""
             SELECT pages.*, bm25(search,10,6,3,0.3,?,?) AS score
             FROM search JOIN pages ON pages.id=search.rowid
@@ -395,10 +401,13 @@ class WikiIndex:
         results = []
         for row in cursor:
             result = self.evaluate(row)
-            if result is not None and normalized(result["name"]) not in excluded:
+            if (result is not None and normalized(result["name"]) not in excluded
+                    and (candidate_allowed is None or candidate_allowed(result))):
                 results.append({**result, "score": row["score"]})
                 if len(results) >= fetch_cap:
                     break
+        if rank_candidates is not None:
+            results = rank_candidates(self, results, candidate_allowed, limit)
         if not dedup:
             if caller_client:
                 results.sort(

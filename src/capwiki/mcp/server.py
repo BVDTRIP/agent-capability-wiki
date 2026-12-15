@@ -14,7 +14,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -111,6 +111,7 @@ def search_skills(
     limit: int | None = None,
     requested: list[str] | None = None,
     excluded: list[str] | None = None,
+    fusion: Literal["rrf", "weighted_linear"] = "rrf",
 ) -> CallToolResult:
     """Search local Agent Capability Wiki skills and render the unified Astryx Skill Discovery UI.
 
@@ -124,93 +125,23 @@ def search_skills(
 
     t0 = time.perf_counter()
     inst_paths = InstancePaths.resolve(VAULT)
-    if inst_paths.retrieval_db.is_file() and not (VAULT / "output/inventory.sqlite").is_file():
+    if inst_paths.config_file.is_file() or inst_paths.retrieval_db.is_file():
         from capwiki.core.engine import CapWikiEngine
 
-        eng_res = CapWikiEngine(inst_paths).search(
-            query,
-            client=eff_client,
-            scope=scope_norm,
-            requested=requested,
-            excluded=excluded,
-            top_k=eff_limit,
+        raw = CapWikiEngine(inst_paths).route_discovery(
+            query, client=eff_client, requested=requested, excluded=excluded, limit=eff_limit, fusion=fusion,
         )
-        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        items = [
-            {
-                "name": it["name"],
-                "provenance": "MEM" if it.get("memory_boost", 0.0) > 0 else it.get("tier", "CORE").upper(),
-                "state": "memory_recall" if it.get("memory_boost", 0.0) > 0 else "candidate",
-                "reason": it.get("description") or it.get("reason", ""),
-                "canonicalId": it.get("canonical_id", ""),
-            }
-            for it in eng_res["items"] if it.get("usable", True)
-        ]
-        activity = {
-            "state": "empty" if not items else "found",
-            "backend": f"capwiki-{eng_res['retrieval_mode']}",
-            "latency_ms": elapsed_ms,
-            "query": query or "(nessuna query)",
-            "items": [
-                {
-                    "name": it["name"],
-                    "tier": it["provenance"],
-                    "state": it["state"],
-                    "description": it["reason"],
-                    "canonical_id": it["canonicalId"],
-                }
-                for it in items
-            ],
-            "workflow": None,
-        }
-        run_obj: dict[str, Any] = {
-            "id": f"run-{int(time.time() * 1000)}",
-            "query": query or "(nessuna query)",
-            "state": activity["state"],
-            "backend": activity["backend"],
-            "latencyMs": elapsed_ms,
-            "items": items,
-        }
-        md = render_markdown(activity, variant="unified", scope=scope_norm)
-        return CallToolResult(
-            content=[TextContent(type="text", text=md)],
-            structuredContent={"run": run_obj},
-        )
-
-    ensure_fresh_inventory(VAULT)
-    reg = open_inventory(VAULT)
-    try:
-        catalog = (
-            load_codex_catalog(Path.home() / ".codex/config.toml")
-            if eff_client == "codex"
-            else load_antigravity_catalog()
-        )
-        payload = {
-            "task": query,
-            "requested": requested or [],
-            "excluded": excluded or [],
-            "discover_additional": True,
-        }
-        memory_limit = 1 if scope_norm == "task" else 2
-        if inst_paths.config_file.is_file():
-            with closing(WikiIndex(VAULT, reg, catalog)) as index:
-                index.ensure()
-                raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
-                                       limit=eff_limit, client_catalog=catalog, wiki_index=index)
-
-                def validate(cid, digest):
-                    match = verified_skill_binding(reg, index, cid, excluded or [])
-                    if match and match["digest"] == digest:
-                        return {"name": match["name"], "canonical_id": cid, "path": match["path"], "content_sha256": digest}
-                    return None
-
-                memory_items = recall_memory_skills(VAULT, query, limit=memory_limit, validate=validate)
-        else:
+        memory_items = []
+    else:
+        ensure_fresh_inventory(VAULT)
+        with closing(open_inventory(VAULT)) as reg:
+            catalog = (load_codex_catalog(Path.home() / ".codex/config.toml")
+                       if eff_client == "codex" else load_antigravity_catalog())
+            payload = {"task": query, "requested": requested or [], "excluded": excluded or [],
+                       "discover_additional": True}
             raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
                                    limit=eff_limit, client_catalog=catalog)
-            memory_items = recall_memory_skills(VAULT, query, limit=memory_limit)
-    finally:
-        reg.close()
+            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     raw["backend_used"] = "capability-wiki"
@@ -225,6 +156,8 @@ def search_skills(
         "query": query or "(nessuna query)",
         "state": activity["state"],
         "backend": activity["backend"],
+        "retrievalMode": raw.get("retrieval_mode", "degraded_lexical"),
+        "semanticStatus": raw.get("semantic_status", "not_requested"),
         "latencyMs": elapsed_ms,
         "items": [
             {

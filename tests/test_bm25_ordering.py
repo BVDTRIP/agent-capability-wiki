@@ -22,3 +22,8 @@ def test_top_bm25_candidate_is_not_discarded_by_scan_order(tmp_path, best_last):
     results = engine.search("needle", top_k=3)["items"]
     assert results[0]["name"] == "needle"
     assert results[0]["score"] > results[1]["score"]
+    # Original router recognizes a bare exact name as an explicit request.
+    # Exercise BM25 itself as well, without implicit explicit-name promotion.
+    ranked = engine.search("needle", requested=[], top_k=3)["items"]
+    assert ranked[0]["name"] == "needle"
+    assert ranked[0]["score"] > ranked[1]["score"]

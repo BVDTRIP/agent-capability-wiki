@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+from contextlib import closing
 import tempfile
 import time
 from pathlib import Path
@@ -110,6 +112,19 @@ def configured_sources(vault, *, config=None):
     return roots, catalogs, policy
 
 
+def saved_source_states(vault):
+    path = InstancePaths(Path(vault)).retrieval_db
+    if not path.is_file():
+        return {}
+    with closing(sqlite3.connect(path)) as db:
+        try:
+            return dict(db.execute("SELECT root, state FROM source_scan_state"))
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            return {}
+
+
 def open_inventory(vault, *, config=None):
     """Open the original inventory with live instance policy, including empty policy."""
     vault = Path(vault)
@@ -118,6 +133,7 @@ def open_inventory(vault, *, config=None):
         cfg = config if config is not None else CapWikiConfig.load(vault / "config.toml")
         policy = SourcePolicy([s for s in cfg.sources if s.tier != "catalog"],
                               cfg.exclusions, allow_authorized_links=True)
+        policy.source_states = saved_source_states(vault)
     return Registry(vault / "output/inventory.sqlite", policy=policy)
 
 

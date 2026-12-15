@@ -26,6 +26,7 @@ class SourcePolicy:
         self.patterns = [os.path.normcase(pattern).replace("\\", "/") for pattern in exclusions if pattern]
         self._root_status: dict[Path, str] = {}
         self.allow_authorized_links = allow_authorized_links
+        self.source_states: dict[str, str] = {}
 
     def _excluded(self, path: Path, root: Path) -> bool:
         candidates = []
@@ -95,6 +96,7 @@ class SourcePolicy:
                 return "unsafe"
         except (OSError, RuntimeError):
             return "unavailable"
-        if source_states and source_states.get(str(root)) == "unavailable":
+        effective_states = self.source_states if source_states is None else source_states
+        if effective_states.get(str(root)) == "unavailable":
             return "unavailable"
         return "available"

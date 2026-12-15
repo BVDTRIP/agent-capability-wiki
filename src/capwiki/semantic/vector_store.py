@@ -34,19 +34,23 @@ class VectorStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path, timeout=30)
-        self.db.execute("PRAGMA user_version = 1")
-        self.db.execute(
-            """
-            CREATE TABLE IF NOT EXISTS vectors (
-                canonical_id TEXT PRIMARY KEY,
-                content_sha256 TEXT NOT NULL,
-                model TEXT NOT NULL,
-                dim INTEGER NOT NULL,
-                vector_blob BLOB NOT NULL
+        try:
+            self.db.execute("PRAGMA user_version = 1")
+            self.db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS vectors (
+                    canonical_id TEXT PRIMARY KEY,
+                    content_sha256 TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    dim INTEGER NOT NULL,
+                    vector_blob BLOB NOT NULL
+                )
+                """
             )
-            """
-        )
-        self.db.commit()
+            self.db.commit()
+        except Exception:
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()

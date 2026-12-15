@@ -87,6 +87,30 @@ def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task=
     })
 
 
+def lifecycle_usage_record(entry, *, tier="unknown", outcome=None):
+    """Project a lifecycle event onto the original usage record contract."""
+    event = entry["event"]
+    if outcome is not None and outcome not in VALID_OUTCOMES:
+        raise ValueError(f"Unsupported usage outcome: {outcome!r}")
+    used = event in {"used", "outcome_positive", "outcome_negative"}
+    projected_event = "selected" if used else "recommended" if event == "discovered" else "lifecycle"
+    return {
+        **entry,
+        "lifecycle_event": event,
+        "stage": "USAGE",
+        "skill": entry["canonical_id"],
+        "event": projected_event,
+        "outcome": (outcome or ("ignored" if event == "outcome_negative" else "used")) if used else "",
+        "tier": tier,
+        "task": entry["query"][:160],
+        "recorded_at": entry["timestamp"],
+    }
+
+
+def record_lifecycle_event(vault, entry, *, tier="unknown", outcome=None):
+    return _append(vault, "USAGE", lifecycle_usage_record(entry, tier=tier, outcome=outcome))
+
+
 def advisory_report(vault, *, days=30, promote_threshold=5, hot_skills=()):
     """Advisory-only Cold<->Hot report. Never moves, copies, or deletes skill files."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -140,13 +164,14 @@ def advisory_report(vault, *, days=30, promote_threshold=5, hot_skills=()):
     }
 
 
-def recall_memory_skills(vault, query, *, days=30, limit=2):
+def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None):
     """Return real previously used skills matching query tokens from feedback-usage.jsonl."""
     q_tokens = {t for t in re.findall(r"[a-z0-9]+", (query or "").casefold()) if len(t) >= 3}
     if not q_tokens or limit <= 0:
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     agg = {}
+    bindings = {}
     for rec in list_stage(vault, "USAGE"):
         if rec.get("event") != "selected" or rec.get("outcome", "") == "ignored":
             continue
@@ -159,7 +184,19 @@ def recall_memory_skills(vault, query, *, days=30, limit=2):
             continue
         if ts < cutoff:
             continue
+        if validate is not None:
+            cid, digest = rec.get("canonical_id"), rec.get("content_sha256")
+            if not cid or not digest:
+                continue
+            key = (cid, digest)
+            if key not in bindings:
+                bindings[key] = validate(cid, digest)
+            if not bindings[key]:
+                continue
+            skill = cid
         entry = agg.setdefault(skill, {"uses": 0, "tokens": set(re.findall(r"[a-z0-9]+", skill.casefold()))})
+        if validate is not None:
+            entry["binding"] = bindings[key]
         entry["uses"] += 1
         entry["tokens"].update(t for t in re.findall(r"[a-z0-9]+", (rec.get("task") or "").casefold()) if len(t) >= 3)
 
@@ -172,6 +209,7 @@ def recall_memory_skills(vault, query, *, days=30, limit=2):
     return [
         {
             "name": skill,
+            **agg[skill].get("binding", {}),
             "tier": "MEM",
             "reason": f"Memoria: usata {uses}x negli ultimi {days}g",
         }

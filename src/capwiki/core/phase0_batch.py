@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -9,13 +10,17 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from contextlib import closing
 from typing import Any
 
 import yaml
 
+from capwiki.core.document_ingestion import _publish_immutable
+from capwiki.core.source_policy import SourcePolicy, is_reparse_point
 from capwiki.core.phase0_inventory import build_canonical_inventory, init_queue_db
 from capwiki.core.phase0_schema import (
     NOT_DECLARED,
+    WikiLinkTargets,
     _collect_valid_targets,
     render_v2_card,
     validate_wiki_card,
@@ -166,23 +171,31 @@ def commit_batch(
     db_path: Path,
     batch_id: str,
     results: list[dict[str, Any]],
-    valid_targets: set[str] | None = None,
+    valid_targets: set[str] | WikiLinkTargets | None = None,
 ) -> dict[str, Any]:
     """Validate written cards, update queue statuses (DONE/FAILED), and checkpoint."""
     vault = Path(vault)
     db_path = Path(db_path)
     now = _now_iso()
 
-    targets = valid_targets if valid_targets is not None else _collect_valid_targets(vault)
+    targets = WikiLinkTargets(valid_targets if valid_targets is not None else _collect_valid_targets(vault))
 
     done_count = 0
     failed_count = 0
     failures: list[dict[str, Any]] = []
     outcomes: list[tuple[str, str, str]] = []  # (canonical_id, status, reason)
+    bindings = {}
+    seen = set()
 
     for res in results:
         cid = str(res.get("canonical_id") or "")
         if not cid:
+            continue
+        if cid in seen:
+            raise ValueError("Duplicate result for canonical ID")
+        seen.add(cid)
+        if res.get("preserved"):
+            outcomes.append((cid, "PRESERVED", "unowned_or_edited_card"))
             continue
         if res.get("error"):
             reason = str(res["error"])
@@ -200,6 +213,12 @@ def commit_batch(
             continue
 
         card_path = Path(card_path_raw)
+        if not card_path.resolve().is_relative_to(vault.resolve() / "wiki"):
+            reason = "card_path_outside_wiki"
+            outcomes.append((cid, "FAILED", reason))
+            failed_count += 1
+            failures.append({"canonical_id": cid, "reason": reason})
+            continue
         if not card_path.is_file():
             reason = f"card file not found: {card_path}"
             outcomes.append((cid, "FAILED", reason))
@@ -209,6 +228,8 @@ def commit_batch(
 
         validation = validate_wiki_card(card_path, valid_targets=targets)
         if validation["status"] == "VALID":
+            fields = validation["frontmatter"]
+            bindings[cid] = (fields["canonical_id"], fields["source_revision"], fields["source_path"], fields["kind"], fields["namespace"])
             outcomes.append((cid, "DONE", ""))
             done_count += 1
         else:
@@ -232,18 +253,42 @@ def commit_batch(
     try:
         conn.execute("BEGIN IMMEDIATE")
         _ensure_tables(conn)
+        rejected = False
         for cid, status, reason in outcomes:
+            current = conn.execute(
+                "SELECT batch_id,status,digest,source_path,kind,namespace FROM queue_items WHERE canonical_id=?", (cid,)
+            ).fetchone()
+            # A late worker must never complete, fail, or reclaim a different
+            # revision/batch. Identical terminal replays remain idempotent.
+            if not current or current[0] != batch_id or current[1] not in ("IN_PROGRESS", status):
+                rejected = True
+                if status == "DONE":
+                    done_count -= 1
+                if status != "FAILED":
+                    failed_count += 1
+                failures.append({"canonical_id": cid, "reason": "stale_or_unclaimed_result"})
+                continue
+            if status == "DONE" and bindings[cid] != (cid, *current[2:]):
+                done_count -= 1
+                failed_count += 1
+                status, reason = "FAILED", "card_revision_or_identity_mismatch"
+                failures.append({"canonical_id": cid, "reason": reason})
+            if current[1] != "IN_PROGRESS":
+                if status != current[1]:
+                    rejected = True
+                continue
             conn.execute(
                 """
                 UPDATE queue_items
-                SET status = ?, batch_id = ?, reason = ?, updated_at = ?
-                WHERE canonical_id = ?
+                SET status = ?, reason = ?, updated_at = ?
+                WHERE canonical_id = ? AND batch_id = ? AND status = 'IN_PROGRESS'
                 """,
-                (status, batch_id, reason, now, cid),
+                (status, reason, now, cid, batch_id),
             )
+        checkpoint_conflict = "IGNORE" if rejected else "REPLACE"
         conn.execute(
-            """
-            INSERT OR REPLACE INTO batch_checkpoints(
+            f"""
+            INSERT OR {checkpoint_conflict} INTO batch_checkpoints(
                 batch_id, committed_at, total, done, failed, details_json
             ) VALUES (?, ?, ?, ?, ?, ?)
             """,
@@ -335,6 +380,8 @@ def _extract_grounded_facts(
     carbon_match: dict[str, Any] | None,
     item_contradictions: list[dict[str, Any]],
     cid_to_relpath: dict[str, str],
+    *,
+    verified_skill: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Extract grounded structured facts from source file + Carbon without inventing anything."""
     kind = str(item.get("kind") or "skill")
@@ -342,7 +389,9 @@ def _extract_grounded_facts(
 
     fm: dict[str, Any] = {}
     body = ""
-    if kind == "skill" and source_path:
+    if verified_skill is not None:
+        fm, body = _split_frontmatter_and_body(verified_skill)
+    elif kind == "skill" and source_path:
         p = Path(source_path)
         if p.is_file():
             try:
@@ -464,10 +513,60 @@ def _atomic_write_text(path: Path, content: str) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
+def _publish_card(vault: Path, conn: sqlite3.Connection, path: Path, cid: str, content: str,
+                  *, batch_id: str, source_revision: str, source_path: str) -> str:
+    """Only overwrite a card whose last generated bytes are still intact."""
+    if not path.resolve().is_relative_to((vault / "wiki").resolve()) or not (vault / "wiki").resolve().is_relative_to(vault.resolve()):
+        raise ValueError("card path escapes vault")
+    for parent in (path, *path.parents):
+        if parent == vault:
+            break
+        if parent.is_symlink() or (parent.exists() and is_reparse_point(parent)):
+            raise ValueError("redirected card path")
+    data = content.encode("utf-8")
+    relative = path.relative_to(vault).as_posix()
+    digest = hashlib.sha256(data).hexdigest()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        claim = conn.execute(
+            "SELECT batch_id,status,digest,source_path FROM queue_items WHERE canonical_id=?", (cid,)
+        ).fetchone()
+        if claim != (batch_id, "IN_PROGRESS", source_revision, source_path):
+            raise ValueError("stale_or_unclaimed_publication")
+        owned = conn.execute("SELECT canonical_id,written_sha256 FROM generated_cards WHERE path=?", (relative,)).fetchone()
+        if path.exists():
+            if not path.is_file():
+                return "preserved"
+            current = path.read_bytes()
+            # Identical bytes need no mutation and do not establish ownership.
+            if current == data:
+                return "unchanged"
+            if owned != (cid, hashlib.sha256(current).hexdigest()):
+                return "preserved"
+            if path.read_bytes() != current:
+                return "preserved"
+            # _atomic_write_text uses platform newline translation; publish exact bytes here.
+            tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+            try:
+                tmp.write_bytes(data)
+                if path.is_symlink() or path.read_bytes() != current:
+                    return "preserved"
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        elif not _publish_immutable(path, data):
+            return "preserved"
+        conn.execute("INSERT OR REPLACE INTO generated_cards VALUES (?,?,?)", (relative, cid, digest))
+    return "written"
+
+
 def process_batch_curate(
     vault: Path,
     batch_size: int = 200,
     kind: str | None = None,
+    *,
+    skill_snapshot: dict[str, dict[str, Any]] | None = None,
+    source_policy: SourcePolicy | None = None,
 ) -> dict[str, Any]:
     """Claim a batch, curate v2 cards from real sources + Carbon, write atomically, and commit."""
     vault = Path(vault)
@@ -500,6 +599,8 @@ def process_batch_curate(
             "claimed": 0,
             "done": 0,
             "failed": 0,
+            "cards_written": 0,
+            "cards_preserved": 0,
             "remaining": st["pending"] + st["pending_update"],
         }
 
@@ -519,39 +620,65 @@ def process_batch_curate(
         batch_targets.add(rel)
         batch_targets.add(Path(rel).stem)
 
-    valid_targets = existing_targets | batch_targets
+    valid_targets = WikiLinkTargets(existing_targets | batch_targets)
 
     results: list[dict[str, Any]] = []
-    for row in claimed:
-        cid = row["canonical_id"]
-        item = inv_by_cid.get(cid) or {
-            "canonical_id": cid,
-            "kind": row["kind"],
-            "namespace": row["namespace"],
-            "source_path": row["source_path"],
-            "digest": row["digest"],
-            "name": cid.split("::", 1)[-1],
-        }
-        relpath = canonical_target_relpath(item)
-        card_path = vault / "wiki" / f"{relpath}.md"
-        try:
-            carbon_data, extracted, relations = _extract_grounded_facts(
-                item=item,
-                carbon_match=matched_valid.get(cid),
-                item_contradictions=contradictions_by_cid.get(cid, []),
-                cid_to_relpath=cid_to_relpath,
-            )
-            md_content = render_v2_card(
-                item=item,
-                carbon_data=carbon_data,
-                relations=relations,
-                valid_targets=valid_targets,
-                extracted=extracted,
-            )
-            _atomic_write_text(card_path, md_content)
-            results.append({"canonical_id": cid, "card_path": str(card_path)})
-        except Exception as exc:
-            results.append({"canonical_id": cid, "error": str(exc)})
+    cards_written = cards_preserved = 0
+    with closing(sqlite3.connect(db_path, timeout=30)) as publication_db:
+        publication_db.execute("PRAGMA journal_mode=WAL")
+        publication_db.execute("PRAGMA synchronous=FULL")
+        publication_db.execute("""CREATE TABLE IF NOT EXISTS generated_cards (
+            path TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, written_sha256 TEXT NOT NULL
+        )""")
+        for row in claimed:
+            cid = row["canonical_id"]
+            item = inv_by_cid.get(cid) or {
+                "canonical_id": cid,
+                "kind": row["kind"],
+                "namespace": row["namespace"],
+                "source_path": row["source_path"],
+                "digest": row["digest"],
+                "name": cid.split("::", 1)[-1],
+            }
+            relpath = canonical_target_relpath(item)
+            card_path = vault / "wiki" / f"{relpath}.md"
+            try:
+                verified_skill = None
+                if item["kind"] == "skill" and skill_snapshot is not None:
+                    skill = skill_snapshot.get(cid)
+                    if (
+                        skill is None
+                        or skill["source_path"] != item["source_path"]
+                        or skill["sha256"] != item["digest"]
+                        or source_policy is None
+                        or source_policy.status(skill["source_path"]) != "available"
+                    ):
+                        raise ValueError("Skill snapshot no longer matches an authorized canonical revision")
+                    verified_skill = skill["content"]
+                carbon_data, extracted, relations = _extract_grounded_facts(
+                    item=item,
+                    carbon_match=matched_valid.get(cid),
+                    item_contradictions=contradictions_by_cid.get(cid, []),
+                    cid_to_relpath=cid_to_relpath,
+                    verified_skill=verified_skill,
+                )
+                md_content = render_v2_card(
+                    item=item,
+                    carbon_data=carbon_data,
+                    relations=relations,
+                    valid_targets=valid_targets,
+                    extracted=extracted,
+                )
+                publication = _publish_card(vault, publication_db, card_path, cid, md_content,
+                                            batch_id=batch_id, source_revision=item["digest"], source_path=item["source_path"])
+                cards_written += publication == "written"
+                cards_preserved += publication == "preserved"
+                if publication == "preserved":
+                    results.append({"canonical_id": cid, "preserved": True})
+                else:
+                    results.append({"canonical_id": cid, "card_path": str(card_path)})
+            except Exception as exc:
+                results.append({"canonical_id": cid, "error": str(exc)})
 
     commit_res = commit_batch(
         vault=vault,
@@ -564,6 +691,8 @@ def process_batch_curate(
     return {
         "batch_id": batch_id,
         "claimed": len(claimed),
+        "cards_written": cards_written,
+        "cards_preserved": cards_preserved,
         "done": commit_res["done"],
         "failed": commit_res["failed"],
         "failures": commit_res["failures"],
@@ -662,6 +791,27 @@ def sync_incremental(vault: Path) -> dict[str, Any]:
     }
 
 
+def requeue_batch(db_path: Path, batch_id: str, *, dry_run: bool = True) -> dict[str, Any]:
+    """Recover a specifically identified abandoned claim; caller must stop its worker first."""
+    if not batch_id.strip():
+        raise ValueError("A specific batch ID is required")
+    result = {"batch_id": batch_id, "dry_run": dry_run, "eligible": 0, "requeued": 0}
+    if not db_path.is_file():
+        return result
+    with closing(sqlite3.connect(db_path, timeout=30)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        count = conn.execute(
+            "SELECT count(*) FROM queue_items WHERE batch_id=? AND status='IN_PROGRESS'", (batch_id,)
+        ).fetchone()[0]
+        result["eligible"] = count
+        if not dry_run:
+            result["requeued"] = conn.execute(
+                """UPDATE queue_items SET status='PENDING_UPDATE',batch_id='',reason='explicit_abandoned_batch_recovery',updated_at=?
+                WHERE batch_id=? AND status='IN_PROGRESS'""", (_now_iso(), batch_id)
+            ).rowcount
+    return result
+
+
 def get_status(db_path: Path) -> dict[str, Any]:
     """Return queue counts by status, kind, and recent checkpoints."""
     db_path = Path(db_path)
@@ -672,6 +822,7 @@ def get_status(db_path: Path) -> dict[str, Any]:
             "pending": 0,
             "pending_update": 0,
             "in_progress": 0,
+            "active_batches": [],
             "done": 0,
             "failed": 0,
             "by_kind": {},
@@ -690,6 +841,10 @@ def get_status(db_path: Path) -> dict[str, Any]:
             row["kind"]: row["n"]
             for row in conn.execute("SELECT kind, COUNT(*) AS n FROM queue_items GROUP BY kind ORDER BY kind")
         }
+        active_batches = [dict(r) for r in conn.execute(
+            """SELECT batch_id, count(*) AS items, min(updated_at) AS oldest_claim
+            FROM queue_items WHERE status='IN_PROGRESS' GROUP BY batch_id ORDER BY batch_id"""
+        )]
         checkpoints = [
             dict(r)
             for r in conn.execute(
@@ -706,6 +861,7 @@ def get_status(db_path: Path) -> dict[str, Any]:
         "pending": by_status.get("PENDING", 0),
         "pending_update": by_status.get("PENDING_UPDATE", 0),
         "in_progress": by_status.get("IN_PROGRESS", 0),
+        "active_batches": active_batches,
         "done": by_status.get("DONE", 0),
         "failed": by_status.get("FAILED", 0),
         "by_kind": by_kind,

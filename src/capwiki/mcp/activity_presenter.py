@@ -99,15 +99,33 @@ def normalize_router_payload(
 
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
+    seen_ids: set[str] = set()
+    unresolved_names: set[str] = set()
+
+    def duplicate(name, cid, *, explicit=False):
+        key = name.casefold()
+        if not key or (cid and cid in seen_ids):
+            return True
+        if key in seen and not (explicit and cid and key not in unresolved_names):
+            return True
+        if cid:
+            seen_ids.add(cid)
+        else:
+            unresolved_names.add(key)
+        seen.add(key)
+        return False
 
     # 1. Explicit requested skills
     for req in payload.get("requested", []):
         name = req.get("requested") or ""
-        key = name.casefold()
-        if not key or key in seen:
-            continue
-        seen.add(key)
         status = req.get("status", "")
+        match0 = (req.get("matches") or [{}])[0]
+        cid = match0.get("canonical_id", "") if status == "FOUND" else ""
+        if cid:
+            name = match0.get("name") or name
+        key = name.casefold()
+        if duplicate(name, cid, explicit=True):
+            continue
         if key in used:
             state = "used"
         elif key in loaded:
@@ -118,7 +136,6 @@ def normalize_router_payload(
             state = "error_fallback"
         else:
             state = "empty"
-        match0 = (req.get("matches") or [{}])[0]
         items.append({
             "name": name,
             "source": "router",
@@ -127,7 +144,8 @@ def normalize_router_payload(
             "description": _truncate(match0.get("description", "")),
             "reason": "Richiesta esplicita" if status == "FOUND" else f"Stato: {status or 'NOT_FOUND'}",
             "path": match0.get("path", ""),
-            "canonical_id": match0.get("canonical_id", ""),
+            "canonical_id": cid,
+            "content_sha256": match0.get("digest") if status == "FOUND" and len(req.get("matches", [])) == 1 else None,
             "content_diverged": False,
             "duplicate_namespaces": [],
         })
@@ -136,9 +154,8 @@ def normalize_router_payload(
     for mem in (memory_items or []):
         name = (mem.get("name") or "").strip()
         key = name.casefold()
-        if not key or key in seen:
+        if duplicate(name, mem.get("canonical_id")):
             continue
-        seen.add(key)
         state = "used" if key in used else ("loaded" if key in loaded else "memory_recall")
         items.append({
             "name": name,
@@ -148,6 +165,7 @@ def normalize_router_payload(
             "reason": mem.get("reason") or "Recuperata dalla memoria di sessione",
             "path": mem.get("path", ""),
             "canonical_id": mem.get("canonical_id", ""),
+            "content_sha256": mem.get("content_sha256"),
         })
 
     # 3. Router recommendations
@@ -155,34 +173,36 @@ def normalize_router_payload(
     for rec in payload.get("recommendations", []):
         name = (rec.get("name") or "").strip()
         key = name.casefold()
-        if not key or key in seen:
+        if duplicate(name, rec.get("canonical_id")):
             continue
-        seen.add(key)
         if key in used:
             state = "used"
         elif key in loaded:
             state = "loaded"
         elif key in selected_names:
             state = "selected"
+        elif rec.get("memory_boost", 0.0) > 0.0:
+            state = "memory_recall"
         else:
             state = "candidate"
         match0 = ((rec.get("resolution") or {}).get("matches") or [{}])[0]
         desc = _truncate(match0.get("description", "")) or _fallback_wiki_summary(rec.get("wiki_page", ""))
         items.append({
             "name": name,
-            "source": "router",
+            "source": "memory" if state == "memory_recall" else "router",
             "state": state,
             "tier": _infer_tier(rec.get("canonical_id", "")),
             "description": desc,
             "reason": _honest_match_reason(rec, query, backend),
             "path": match0.get("path", ""),
             "canonical_id": rec.get("canonical_id", ""),
+            "content_sha256": match0.get("digest") if (rec.get("resolution") or {}).get("status") == "FOUND" and rec.get("kind") == "skill" else None,
             "content_diverged": bool(rec.get("content_diverged")),
             "duplicate_namespaces": list(rec.get("duplicate_namespaces") or []),
         })
 
     has_router = bool(payload.get("recommendations") or payload.get("requested"))
-    has_memory = bool(memory_items)
+    has_memory = bool(memory_items) or any(item["source"] == "memory" for item in items)
     system = "combined" if (has_router and has_memory) else ("memory" if has_memory and not has_router else "router")
 
     diagnostics = payload.get("diagnostics") or []

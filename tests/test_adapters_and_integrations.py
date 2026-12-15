@@ -76,3 +76,224 @@ def test_non_destructive_toml_codex_install_and_uninstall(tmp_path: Path) -> Non
     text_after = (home / ".codex/config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.other]" in text_after
     assert "[mcp_servers.capwiki]" not in text_after
+
+
+import pytest
+from capwiki.integrations import manager as integration_manager
+
+
+@pytest.mark.parametrize("runtime, config_rel, hook_rel", [
+    ("antigravity", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json"),
+    ("codex", ".codex/config.toml", ".codex/hooks.json"),
+])
+@pytest.mark.parametrize("after_write", [False, True])
+def test_install_rolls_back_after_hook_write_failure(tmp_path, monkeypatch, runtime, config_rel, hook_rel, after_write):
+    home = _make_fake_home(tmp_path)
+    hooks = home / hook_rel
+    hooks.write_bytes(b'{}\r\n')
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    original = integration_manager._atomic_write_text
+
+    def fail_hook(path, content):
+        if path == hooks:
+            if after_write:
+                original(path, content)
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_hook)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(OSError, match="synthetic filesystem fault"):
+        mgr.install(runtime, home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    after = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    assert after == before
+
+
+def test_install_rollback_reports_and_preserves_foreign_edit(tmp_path, monkeypatch):
+    home = _make_fake_home(tmp_path)
+    cfg = home / ".gemini/config/mcp_config.json"
+    hooks = home / ".gemini/config/hooks.json"
+    edited = b'{"mcpServers":{"external-edit":{"command":"echo"}}}\n'
+    original = integration_manager._atomic_write_text
+
+    def fail_with_foreign_edit(path, content):
+        if path == hooks:
+            cfg.write_bytes(edited)
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_with_foreign_edit)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(RuntimeError, match="rollback incomplete"):
+        mgr.install("antigravity", home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    assert cfg.read_bytes() == edited
+    assert not (home / ".gemini/config/skills/capwiki-router/SKILL.md").exists()
+    assert not (home / ".gemini/config/hooks/capwiki-router-hook.py").exists()
+
+
+def test_install_rollback_empty_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    hooks = home / ".codex/hooks.json"
+    original = integration_manager._atomic_write_text
+
+    def fail_hook(path, content):
+        if path == hooks:
+            raise OSError("synthetic filesystem fault")
+        original(path, content)
+
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_hook)
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(OSError, match="synthetic filesystem fault"):
+        mgr.install("codex", home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    assert not list(home.iterdir())
+
+
+@pytest.mark.parametrize("runtime, config_rel, foreign", [
+    ("antigravity", ".gemini/config/mcp_config.json", '{"mcpServers":{"capwiki":{"command":"foreign"}}}'),
+    ("codex", ".codex/config.toml", '[mcp_servers.capwiki]\ncommand = "foreign"\n'),
+])
+def test_unowned_same_name_integration_is_never_adopted(tmp_path, runtime, config_rel, foreign):
+    home = _make_fake_home(tmp_path)
+    cfg = home / config_rel
+    cfg.write_text(foreign, encoding="utf-8")
+    before = cfg.read_bytes()
+    mgr = IntegrationManager(tmp_path / "backups")
+    with pytest.raises(FileExistsError):
+        mgr.install(runtime, home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    assert cfg.read_bytes() == before
+    result = mgr.uninstall(runtime, home=home, dry_run=False)
+    assert not result["removed"]
+    assert cfg.read_bytes() == before
+
+
+@pytest.mark.parametrize("runtime, config_rel", [
+    ("antigravity", ".gemini/config/mcp_config.json"),
+    ("codex", ".codex/config.toml"),
+])
+def test_owned_upgrade_and_uninstall_preserve_foreign_edits(tmp_path, runtime, config_rel):
+    home = _make_fake_home(tmp_path)
+    mgr = IntegrationManager(tmp_path / "backups")
+    args = {"home": home, "dry_run": False, "env": {"CAPWIKI_INSTANCE": "synthetic"}}
+    assert mgr.install(runtime, command=["capwiki-mcp"], **args)["applied"]
+    cfg = home / config_rel
+    if runtime == "codex":
+        cfg.write_text(cfg.read_text(encoding="utf-8") + '\n[mcp_servers.extra]\ncommand = "extra"\n', encoding="utf-8")
+    else:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        data["mcpServers"]["extra"] = {"command": "extra"}
+        cfg.write_text(json.dumps(data), encoding="utf-8")
+    assert mgr.install(runtime, command=["capwiki-mcp-new"], **args)["applied"]
+    assert "extra" in cfg.read_text(encoding="utf-8")
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace("capwiki-mcp-new", "user-edited"), encoding="utf-8")
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    with pytest.raises(FileExistsError):
+        mgr.install(runtime, command=["capwiki-mcp"], **args)
+    assert not mgr.uninstall(runtime, home=home, dry_run=False)["removed"]
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("runtime, hook_rel", [
+    ("antigravity", ".gemini/config/hooks.json"),
+    ("codex", ".codex/hooks.json"),
+])
+def test_uninstall_compensates_partial_writes(tmp_path, monkeypatch, runtime, hook_rel):
+    home = _make_fake_home(tmp_path)
+    mgr = IntegrationManager(tmp_path / "backups")
+    mgr.install(runtime, home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    original = integration_manager._atomic_write_text
+    hooks = home / hook_rel
+    def fail_hook(path, content):
+        if path == hooks:
+            original(path, content)
+            raise OSError("synthetic uninstall failure")
+        original(path, content)
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_hook)
+    with pytest.raises(OSError, match="synthetic uninstall failure"):
+        mgr.uninstall(runtime, home=home, dry_run=False)
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("runtime", ["codex", "antigravity", "cursor", "claude_code", "opencode", "gemini_cli"])
+def test_owned_wrapper_can_upgrade_but_modified_wrapper_blocks_uninstall(tmp_path, monkeypatch, runtime):
+    home = _make_fake_home(tmp_path)
+    mgr = IntegrationManager(tmp_path / "backups")
+    args = {"home": home, "command": ["capwiki-mcp"], "env": {}, "dry_run": False}
+    installed = mgr.install(runtime, **args)
+    dest = Path(installed["skill_path"])
+    bundle = tmp_path / "new-wrapper.md"
+    bundle.write_text("---\nname: capwiki-router\n---\nSynthetic upgrade.\n", encoding="utf-8")
+    monkeypatch.setattr(integration_manager, "_BUNDLED_SKILL", bundle)
+    assert mgr.install(runtime, **args)["applied"]
+    assert "Synthetic upgrade." in dest.read_text(encoding="utf-8")
+    dest.write_text("User-authored replacement", encoding="utf-8")
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    assert mgr.uninstall(runtime, home=home, dry_run=False)["reason"] == "ownership_conflict"
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("runtime", ["codex", "antigravity"])
+def test_hook_upgrade_and_edited_hook_preservation(tmp_path, monkeypatch, runtime):
+    home = _make_fake_home(tmp_path)
+    mgr = IntegrationManager(tmp_path / "backups")
+    args = {"home": home, "command": ["capwiki-mcp"], "env": {}, "dry_run": False}
+    res = mgr.install(runtime, **args)
+    script = Path(res["hook_path"])
+    monkeypatch.setattr(integration_manager, "render_hook_script", lambda _: "# synthetic upgraded hook\n")
+    assert mgr.install(runtime, **args)["applied"]
+    assert script.read_text(encoding="utf-8") == "# synthetic upgraded hook\n"
+    script.write_text("# user modified hook\n", encoding="utf-8")
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    assert mgr.uninstall(runtime, home=home, dry_run=False)["reason"] == "ownership_conflict"
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+
+
+def test_owned_codex_uninstall_preserves_unrelated_bytes(tmp_path):
+    home = _make_fake_home(tmp_path)
+    cfg = home / ".codex/config.toml"
+    foreign = b'# Original comment\r\n[mcp_servers.other]\r\ncommand = "other"\r\n'
+    cfg.write_bytes(foreign)
+    mgr = IntegrationManager(tmp_path / "backups")
+    args = {"home": home, "env": {}, "dry_run": False}
+    mgr.install("codex", command=["capwiki-mcp"], **args)
+    extra = b'\r\n[mcp_servers.extra]\ncommand = "extra"\n'
+    with cfg.open("ab") as fh:
+        fh.write(extra)
+    mgr.install("codex", command=["capwiki-mcp-new"], **args)
+    assert mgr.uninstall("codex", home=home, dry_run=False)["removed"]
+    assert cfg.read_bytes() == foreign + extra
+
+
+def test_upgrade_failure_restores_owned_manifest_and_files(tmp_path, monkeypatch):
+    home = _make_fake_home(tmp_path)
+    backups = tmp_path / "backups"
+    mgr = IntegrationManager(backups)
+    args = {"home": home, "env": {}, "dry_run": False}
+    mgr.install("codex", command=["capwiki-mcp"], **args)
+    manifest = mgr._ownership_path("codex", home)
+    prior = manifest.read_bytes()
+    before = {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+    original = integration_manager._atomic_write_text
+    def fail_manifest(path, content):
+        original(path, content)
+        if path == manifest:
+            raise OSError("synthetic manifest failure")
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", fail_manifest)
+    with pytest.raises(OSError, match="synthetic manifest failure"):
+        mgr.install("codex", command=["capwiki-mcp-updated"], **args)
+    assert manifest.read_bytes() == prior
+    assert {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+    monkeypatch.setattr(integration_manager, "_atomic_write_text", original)
+    assert mgr.uninstall("codex", home=home, dry_run=False)["removed"]
+
+
+def test_invalid_json_config_is_not_rewritten(tmp_path):
+    home = _make_fake_home(tmp_path)
+    cfg = home / ".gemini/config/mcp_config.json"
+    for content in ('{"mcpServers": 12}', '{"mcpServers": {}, "mcpServers": {}}'):
+        cfg.write_bytes(content.encode("utf-8"))
+        mgr = IntegrationManager(tmp_path / "backups")
+        with pytest.raises(ValueError):
+            mgr.install("antigravity", home=home, command=["capwiki-mcp"], env={}, dry_run=False)
+        assert cfg.read_bytes() == content.encode("utf-8")

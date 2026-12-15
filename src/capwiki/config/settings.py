@@ -16,11 +16,21 @@ class SourceRoot(BaseModel):
 
 
 class SemanticConfig(BaseModel):
-    provider: Literal["lexical_only", "local_fastembed", "ollama", "openai_compat"] = "lexical_only"
+    provider: Literal["lexical_only", "local_hash", "local_fastembed", "ollama", "openai_compat"] = "lexical_only"
     model: str | None = None
     endpoint: str | None = None
     api_key_env: str | None = None
     remote_consent_granted: bool = False
+
+
+class EnrichmentConfig(BaseModel):
+    provider: Literal["deterministic", "ollama", "openai_compat", "vertex_carbon"] = "deterministic"
+    model: str | None = None
+    endpoint: str | None = None
+    api_key_env: str | None = None
+    remote_consent_granted: bool = False
+    vertex_project: str | None = None
+    vertex_location: str | None = None
 
 
 class CapWikiConfig(BaseModel):
@@ -28,6 +38,7 @@ class CapWikiConfig(BaseModel):
     sources: list[SourceRoot] = Field(default_factory=list)
     exclusions: list[str] = Field(default_factory=list)
     semantic: SemanticConfig = Field(default_factory=SemanticConfig)
+    enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
     obsidian_enabled: bool = True
     telemetry_enabled: bool = True
 
@@ -45,17 +56,12 @@ class CapWikiConfig(BaseModel):
             f"exclusions = {json.dumps(self.exclusions)}",
             f"obsidian_enabled = {'true' if self.obsidian_enabled else 'false'}",
             f"telemetry_enabled = {'true' if self.telemetry_enabled else 'false'}",
-            "",
-            "[semantic]",
-            f"provider = {json.dumps(self.semantic.provider)}",
-            f"remote_consent_granted = {'true' if self.semantic.remote_consent_granted else 'false'}",
         ]
-        if self.semantic.model:
-            lines.append(f"model = {json.dumps(self.semantic.model)}")
-        if self.semantic.endpoint:
-            lines.append(f"endpoint = {json.dumps(self.semantic.endpoint)}")
-        if self.semantic.api_key_env:
-            lines.append(f"api_key_env = {json.dumps(self.semantic.api_key_env)}")
+        for section in ("semantic", "enrichment"):
+            options = getattr(self, section)
+            lines.extend(["", f"[{section}]"])
+            for name, value in options.model_dump(exclude_none=True).items():
+                lines.append(f"{name} = {json.dumps(value)}")
         for src in self.sources:
             lines.extend(
                 [

@@ -2,21 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-import shutil
+import os
 import sqlite3
-from datetime import datetime, timezone
+from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
 from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
-from capwiki.core.registry import Registry
+from capwiki.core.document_ingestion import DocumentIngestion
+from capwiki.core.inventory import configured_sources, ensure_fresh_inventory
+from capwiki.core.phase0_batch import get_status, process_batch_curate, sync_incremental
+from capwiki.core.source_policy import SourcePolicy, absolute_path
 from capwiki.memory.store import MemoryEventType, SkillMemoryStore
 from capwiki.obsidian.lint import lint_vault
 from capwiki.obsidian.vault import init_obsidian_vault
-from capwiki.semantic.hybrid import HybridRetriever
 from capwiki.semantic.providers import (
     FastEmbedProvider,
     LexicalOnlyProvider,
@@ -27,33 +28,10 @@ from capwiki.semantic.providers import (
 )
 from capwiki.semantic.vector_store import VectorStore
 
-_SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
-
-
-def _slugify(name: str) -> str:
-    return _SAFE_SLUG_RE.sub("-", name.casefold()).strip("-") or "unnamed"
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _parse_skill_frontmatter(text: str) -> tuple[str, str]:
-    name = ""
-    desc = ""
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            for line in parts[1].splitlines():
-                if line.startswith("name:"):
-                    name = line.split(":", 1)[1].strip().strip("\"'")
-                elif line.startswith("description:"):
-                    desc = line.split(":", 1)[1].strip().strip("\"'")
-    return name, desc
-
-
 def resolve_provider(cfg: CapWikiConfig) -> SemanticProvider:
     p = cfg.semantic.provider
+    if p == "local_hash":
+        return LocalHashEmbedProvider()
     if p == "local_fastembed":
         prov = FastEmbedProvider(model=cfg.semantic.model or "BAAI/bge-small-en-v1.5")
         return prov if prov.is_available() else LexicalOnlyProvider()
@@ -61,6 +39,7 @@ def resolve_provider(cfg: CapWikiConfig) -> SemanticProvider:
         prov = OllamaProvider(
             model=cfg.semantic.model or "nomic-embed-text",
             endpoint=cfg.semantic.endpoint or "http://127.0.0.1:11434",
+            remote_consent_granted=cfg.semantic.remote_consent_granted,
         )
         return prov if prov.is_available() else LexicalOnlyProvider()
     if p == "openai_compat":
@@ -86,9 +65,55 @@ class CapWikiEngine:
     ) -> None:
         self.paths = paths
         self.paths.ensure_dirs()
+        self._config_supplied = config is not None
+        self._config_from_disk = self.paths.config_file.is_file()
+        self._provider_supplied = provider is not None
+        self._source_override: list[SourceRoot] | None = None
         self.config = config or CapWikiConfig.load(self.paths.config_file)
         self.provider = provider or resolve_provider(self.config)
-        self.memory = SkillMemoryStore(self.paths.usage_log)
+        self.memory = SkillMemoryStore.for_instance(self.paths)
+
+    def _refresh_config(self) -> None:
+        self._config_from_disk = self._config_from_disk or self.paths.config_file.is_file()
+        if self._config_from_disk or not self._config_supplied:
+            current = CapWikiConfig.load(self.paths.config_file)
+            if current.semantic != self.config.semantic and not self._provider_supplied:
+                self.provider = resolve_provider(current)
+            self.config = current
+
+    def _semantic_available(self) -> bool:
+        remote = isinstance(self.provider, OpenAICompatProvider) or (
+            isinstance(self.provider, OllamaProvider) and not self.provider._local_endpoint()
+        )
+        return (not remote or self.config.semantic.remote_consent_granted) and self.provider.is_available()
+
+    def _embedding_identity(self) -> str:
+        endpoint = getattr(self.provider, "endpoint", "")
+        return json.dumps({
+            "schema": 1,
+            "provider": self.provider.name,
+            "model": getattr(self.provider, "model", None),
+            "dimension": getattr(self.provider, "dim", None),
+            "endpoint": hashlib.sha256(endpoint.encode("utf-8")).hexdigest(),
+        }, sort_keys=True)
+
+    def _source_policy(self) -> SourcePolicy:
+        sources = self.config.sources
+        if not self.paths.config_file.exists() and self._source_override is not None:
+            sources = self._source_override
+        return SourcePolicy([src for src in sources if src.tier != 'catalog'], self.config.exclusions, allow_authorized_links=True)
+
+    def _save_source_states(self, states: list[tuple[str, str, str, str | None]]) -> None:
+        conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
+        try:
+            with conn:
+                conn.execute("""CREATE TABLE IF NOT EXISTS source_scan_state (
+                    root TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, error TEXT
+                )""")
+                conn.execute("UPDATE source_scan_state SET state='revoked', error=NULL")
+                conn.executemany("INSERT OR REPLACE INTO source_scan_state VALUES (?,?,?,?)", states)
+        finally:
+            conn.close()
 
     def _ensure_fts(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -111,75 +136,95 @@ class CapWikiEngine:
         *,
         home: Path | None = None,
     ) -> dict:
+        self._refresh_config()
         init_obsidian_vault(self.paths)
-        active_sources = sources if sources is not None else list(self.config.sources)
-        if not active_sources:
-            from capwiki.adapters.registry import ALL_ADAPTERS
-
-            base_home = home or Path.home()
-            for adapter in ALL_ADAPTERS:
-                active_sources.extend(adapter.discover_sources(base_home))
-
+        active_sources = list(self.config.sources if sources is None else sources)
+        # Explicit source lists are a per-scan selection. They do not widen an
+        # existing persisted authorization policy.
+        if sources is not None and not self.paths.config_file.exists():
+            self._source_override = list(sources)
+        else:
+            self._source_override = None
+        policy = self._source_policy()
         discovered: dict[str, dict] = {}
-        for src in active_sources:
-            if not src.enabled:
-                continue
-            root = Path(src.path).expanduser()
-            if not root.is_dir():
-                continue
-            for skill_md in root.rglob("SKILL.md"):
-                if not skill_md.is_file():
-                    continue
-                raw_bytes = skill_md.read_bytes()
-                sha = _sha256_bytes(raw_bytes)
-                text = raw_bytes.decode("utf-8", errors="replace")
-                fm_name, fm_desc = _parse_skill_frontmatter(text)
-                name = fm_name or skill_md.parent.name
-                cid = f"skill::{_slugify(name)}"
-                if cid not in discovered:
-                    discovered[cid] = {
-                        "canonical_id": cid,
-                        "name": name,
-                        "description": fm_desc,
-                        "body": text[:4000],
-                        "sha256": sha,
-                        "tier": src.tier,
-                        "client": src.client or "generic",
-                        "source_path": str(skill_md.resolve()),
+        states = []
+        errors = []
+        config = self.config
+        if sources is not None and not self.paths.config_file.exists():
+            config = config.model_copy(update={"sources": active_sources})
+        try:
+            roots, catalogs, _ = configured_sources(self.paths.root, config=config)
+            if sources is not None and self.paths.config_file.exists():
+                selected = {absolute_path(src.path) for src in active_sources if src.enabled}
+                if selected != {path for _, path in (*roots, *catalogs)}:
+                    return {
+                        "scan_complete": False, "source_errors": [{"error": "subset_would_replace_inventory"}],
+                        "skills_indexed": 0, "cards_written": 0, "cards_removed": 0,
+                        "vectors_updated": 0, "provider": self.provider.name,
                     }
-
-        # Write / update Capability Wiki Markdown cards incrementally
-        cards_written = 0
-        existing_cards = {p.stem: p for p in self.paths.capabilities_dir.glob("*.md")}
-        active_slugs: set[str] = set()
-        for cid, item in discovered.items():
-            slug = _slugify(item["name"])
-            active_slugs.add(slug)
-            card_path = self.paths.capabilities_dir / f"{slug}.md"
-            card_text = (
-                f"---\n"
-                f"canonical_id: {json.dumps(cid)}\n"
-                f"name: {json.dumps(item['name'])}\n"
-                f"tier: {json.dumps(item['tier'])}\n"
-                f"client: {json.dumps(item['client'])}\n"
-                f"provenance: extracted\n"
-                f"content_sha256: {json.dumps(item['sha256'])}\n"
-                f"status: active\n"
-                f"---\n\n"
-                f"# {item['name']}\n\n"
-                f"{item['description'] or 'No description provided.'}\n"
+            ensure_fresh_inventory(self.paths.root, roots=roots, catalogs=catalogs, force=True, config=config)
+            sync_incremental(self.paths.root)
+            inventory = json.loads((self.paths.root / "output/phase0-canonical-inventory.json").read_text(encoding="utf-8"))
+            for item in inventory["items"]:
+                if item["kind"] != "skill":
+                    continue
+                path = Path(item["source_path"])
+                if policy.status(path) != "available":
+                    raise OSError("canonical source became unavailable")
+                content_bytes = path.read_bytes()
+                if hashlib.sha256(content_bytes).hexdigest() != item["digest"]:
+                    raise OSError("canonical source changed")
+                src = next((src for src in config.sources if absolute_path(src.path) == policy.matching_root(path)), None)
+                content = content_bytes.decode("utf-8-sig", errors="replace")
+                discovered[item["canonical_id"]] = {
+                    "canonical_id": item["canonical_id"],
+                    "name": item["name"],
+                    "description": item["description"],
+                    "body": content[:4000],
+                    "content": content,
+                    "sha256": item["digest"],
+                    "tier": src.tier if src else "cold",
+                    "source_path": str(path),
+                }
+        except (OSError, RuntimeError) as exc:
+            errors.append({"source": "original_inventory", "error": type(exc).__name__})
+        for src in active_sources:
+            if src.tier == "catalog":
+                continue
+            root = absolute_path(src.path)
+            state = "disabled" if not src.enabled or policy.matching_root(root) is None else policy.root_status(root)
+            if errors and state == "available":
+                state = "unavailable"
+            states.append((str(root), src.name, state, errors[0]["error"] if errors else None))
+        self._save_source_states(states)
+        if errors:
+            return {"scan_complete": False, "source_errors": errors, "skills_indexed": 0,
+                    "cards_written": 0, "cards_removed": 0, "vectors_updated": 0,
+                    "provider": self.provider.name}
+        cards_written = cards_preserved = 0
+        while True:
+            self._refresh_config()
+            batch = process_batch_curate(
+                self.paths.root, skill_snapshot=discovered, source_policy=self._source_policy()
             )
-            if not card_path.is_file() or card_path.read_text(encoding="utf-8") != card_text:
-                card_path.write_text(card_text, encoding="utf-8")
-                cards_written += 1
+            cards_written += batch["cards_written"]
+            cards_preserved += batch["cards_preserved"]
+            if batch["failed"]:
+                return {"scan_complete": False, "source_errors": batch["failures"],
+                        "skills_indexed": 0, "cards_written": cards_written, "cards_removed": 0,
+                        "vectors_updated": 0, "provider": self.provider.name}
+            if not batch["remaining"] or not batch["claimed"]:
+                break
 
-        # Remove stale capability cards that no longer exist in sources
-        cards_removed = 0
-        for slug, path in existing_cards.items():
-            if slug not in active_slugs:
-                path.unlink()
-                cards_removed += 1
+        queue = get_status(self.paths.root / "output/phase0-queue.sqlite")
+        if queue["in_progress"] or queue["pending"] or queue["pending_update"] or queue["failed"]:
+            return {"scan_complete": False,
+                    "source_errors": [{"error": "incomplete_curation_queue", "active_batches": queue["active_batches"]}],
+                    "skills_indexed": 0, "cards_written": cards_written, "cards_removed": 0,
+                    "vectors_updated": 0, "provider": self.provider.name}
 
+        # Missing cards are never deleted automatically. The complete scan
+        # below invalidates absent retrieval entries, not the knowledge files.
         # Rebuild FTS5 retrieval index
         conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
         try:
@@ -206,138 +251,207 @@ class CapWikiEngine:
 
         # Also keep VectorStore synced when semantic provider is available
         vectors_updated = 0
-        if self.provider.is_available() and discovered:
+        self._refresh_config()
+        embedding_policy = self._source_policy()
+        authorized = [item for item in discovered.values()
+                      if embedding_policy.status(item["source_path"]) == "available"]
+        embeddings = "unavailable"
+        if authorized and self._semantic_available():
             vstore = VectorStore(self.paths.vectors_db)
             try:
+                model_identity = self._embedding_identity()
+                existing = vstore.identities()
                 to_embed = [
-                    it for it in discovered.values() if vstore.get_sha(it["canonical_id"]) != it["sha256"]
+                    it for it in authorized
+                    if existing.get(it["canonical_id"]) != (it["sha256"], model_identity)
                 ]
                 if to_embed:
                     vecs = self.provider.embed([f"{it['name']} {it['description']} {it['body'][:500]}" for it in to_embed])
-                    for it, vec in zip(to_embed, vecs):
-                        vstore.upsert(it["canonical_id"], it["sha256"], self.provider.name, vec)
-                        vectors_updated += 1
+                    dimensions = {len(vector) for vector in vecs}
+                    expected_dim = getattr(self.provider, "dim", None)
+                    if (len(vecs) != len(to_embed) or len(dimensions) != 1
+                            or (expected_dim is not None and dimensions != {expected_dim})):
+                        raise ValueError("Embedding response does not match the authorized batch")
+                    vstore.upsert_many([
+                        (it["canonical_id"], it["sha256"], model_identity, vec)
+                        for it, vec in zip(to_embed, vecs)
+                    ])
+                    vectors_updated = len(to_embed)
+                embeddings = "ready"
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+                embeddings = "failed"
             finally:
                 vstore.close()
+
+        from capwiki.core.skill_graph import build_skill_graph
+        from capwiki.semantic.overlay import build_semantic_overlay
+
+        skill_list = authorized
+        enrichment = self.config.enrichment
+        overlay = build_semantic_overlay(
+            skill_list,
+            overlay_path=self.paths.overlay_file,
+            cache_path=self.paths.overlay_cache_file,
+            enrich_provider=enrichment.provider,
+            remote_consent_granted=enrichment.remote_consent_granted,
+            endpoint=enrichment.endpoint,
+            model=enrichment.model,
+            api_key_env=enrichment.api_key_env,
+            vertex_project=enrichment.vertex_project,
+            vertex_location=enrichment.vertex_location,
+        )
+        graph = build_skill_graph(
+            skill_list,
+            overlay=overlay,
+            overlay_path=self.paths.overlay_file,
+            graph_path=self.paths.skill_graph_file,
+            report_path=self.paths.graph_report_file,
+            graphify_path=self.paths.graphify_file,
+        )
 
         return {
             "skills_indexed": len(discovered),
             "cards_written": cards_written,
-            "cards_removed": cards_removed,
+            "cards_removed": 0,
+            "cards_preserved": cards_preserved,
+            "scan_complete": True,
+            "source_errors": [],
             "vectors_updated": vectors_updated,
+            "embedding_status": embeddings,
+            "overlay_skills": overlay["skills_count"],
+            "graph_nodes": graph["nodes_count"],
+            "graph_edges": graph["edges_count"],
             "provider": self.provider.name,
         }
 
+    def _active_config(self):
+        if self._source_override is not None and not self.paths.config_file.is_file():
+            return self.config.model_copy(update={"sources": self._source_override})
+        return self.config
+
+    def route_discovery(self, query: str, *, client="generic", requested=None, excluded=None,
+                        fusion="rrf", limit=3):
+        """Use the original structured router, with revision-bound ranking as an extension."""
+        from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.retrieval import VerifiedRanking, excluded_requests, route
+        from capwiki.core.wiki_index import WikiIndex
+
+        self._refresh_config()
+        excluded = list(dict.fromkeys([*(excluded or []), *excluded_requests(query)]))
+        result = {"requested": [], "excluded": excluded, "recommendations": [], "diagnostics": [],
+                  "retrieval_mode": "degraded_lexical", "semantic_status": "unavailable", "provider": self.provider.name}
+        inventory = self.paths.root / "output/inventory.sqlite"
+        canonical = self.paths.root / "output/phase0-canonical-inventory.json"
+        if not (inventory.is_file() and canonical.is_file()):
+            if self.paths.retrieval_db.is_file():
+                result["diagnostics"].append({"status": "CANONICAL_INVENTORY_UNAVAILABLE", "reason": "sync_or_migration_required"})
+            return result
+        catalog = (load_codex_catalog(Path.home() / ".codex/config.toml") if client == "codex"
+                   else load_antigravity_catalog() if client == "antigravity" else None)
+        vectors = None
+        vector_failure = None
+        try:
+            if self.paths.vectors_db.is_file() and self._semantic_available():
+                vectors = VectorStore(self.paths.vectors_db)
+        except (OSError, sqlite3.Error) as exc:
+            vector_failure = f"failed:{type(exc).__name__}"
+        try:
+            ranker = VerifiedRanking(query=query, provider=self.provider, vectors=vectors,
+                                     model=self._embedding_identity(), memory=self.memory, fusion=fusion)
+            with closing(open_inventory(self.paths.root, config=self._active_config())) as reg, closing(WikiIndex(self.paths.root, reg, catalog)) as index:
+                index.ensure()
+                raw = route(reg, self.paths.capabilities_dir, query, explicit_names=requested,
+                            limit=limit, excluded_names=excluded, client_catalog=catalog,
+                            wiki_index=index, rank_candidates=ranker)
+            return {**raw, "retrieval_mode": ranker.mode, "semantic_status": vector_failure or ranker.semantic_status,
+                    "provider": self.provider.name}
+        finally:
+            if vectors is not None:
+                vectors.close()
+
+    def _unavailable_snapshots(self, query, requested, excluded, limit):
+        """Last-known metadata only, never a competing loadable retrieval backend."""
+        from capwiki.core.inventory import saved_source_states
+        from capwiki.core.retrieval import _content_terms
+        from capwiki.core.registry import normalized
+
+        if limit <= 0 or not self.paths.retrieval_db.is_file():
+            return []
+        words = _content_terms(query)
+        excluded = {normalized(x) for x in excluded}
+        requested = {normalized(x) for x in requested}
+        policy = self._source_policy()
+        source_states = saved_source_states(self.paths.root)
+        items = []
+        with closing(sqlite3.connect(self.paths.retrieval_db, timeout=30)) as conn:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='cap_fts'").fetchone():
+                return []
+            rows = {}
+            if words:
+                expression = " OR ".join(f'"{word}"' for word in words)
+                rows = {r["canonical_id"]: dict(r) for r in conn.execute(
+                    "SELECT *, bm25(cap_fts, 10.0, 4.0, 1.0) AS rank FROM cap_fts WHERE cap_fts MATCH ? ORDER BY rank, canonical_id", (expression,))}
+            if requested:
+                for r in conn.execute("SELECT *, 0.0 AS rank FROM cap_fts"):
+                    if {normalized(r["name"]), normalized(r["canonical_id"])} & requested:
+                        rows.setdefault(r["canonical_id"], dict(r))
+            for meta in rows.values():
+                keys = {normalized(meta["name"]), normalized(meta["canonical_id"])}
+                if keys & excluded or policy.status(meta["source_path"], source_states=source_states) != "unavailable":
+                    continue
+                items.append({key: meta[key] for key in ("canonical_id", "name", "description", "tier", "sha256")} |
+                             {"availability": "unavailable", "usable": False, "score": max(0.0, -meta["rank"]),
+                              "memory_boost": 0.0, "reason": "last_known_unavailable"})
+                if len(items) >= limit:
+                    break
+        return items
+
+    def _skill_projection(self, match, *, score, boost=0.0, reason):
+        root = self._source_policy().matching_root(Path(match["path"]))
+        source = next((src for src in self._active_config().sources if absolute_path(src.path) == root), None)
+        return {"canonical_id": match["canonical_id"], "name": match["name"],
+                "description": match["description"], "sha256": match["digest"],
+                "tier": source.tier if source else "cold", "availability": "available", "usable": True,
+                "score": score, "memory_boost": boost, "reason": reason}
+
     def search(
-        self,
-        query: str,
-        *,
-        client: str = "generic",
-        scope: Literal["task", "plan"] = "task",
-        requested: list[str] | None = None,
-        excluded: list[str] | None = None,
-        fusion: Literal["rrf", "weighted_linear"] = "rrf",
-        top_k: int | None = None,
+        self, query: str, *, client: str = "generic", scope: Literal["task", "plan"] = "task",
+        requested: list[str] | None = None, excluded: list[str] | None = None,
+        fusion: Literal["rrf", "weighted_linear"] = "rrf", top_k: int | None = None,
     ) -> dict:
         limit = top_k if top_k is not None else (3 if scope == "task" else 5)
-        excluded_set = {_slugify(x) for x in (excluded or [])}
-        requested_set = {_slugify(x) for x in (requested or [])}
-
-        if not self.paths.retrieval_db.is_file():
-            return {
-                "query": query,
-                "client": client,
-                "scope": scope,
-                "retrieval_mode": "degraded_lexical",
-                "abstained": True,
-                "memory_applied": False,
-                "items": [],
-            }
-
-        conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            self._ensure_fts(conn)
-            all_rows = {
-                row["canonical_id"]: dict(row)
-                for row in conn.execute("SELECT canonical_id, name, description, sha256, tier, source_path FROM cap_fts").fetchall()
-            }
-            tokens = [t for t in re.findall(r"[a-zA-Z0-9]{2,}", query.casefold())]
-            lexical_scores: dict[str, float] = {}
-            if tokens:
-                fts_q = " OR ".join(f'"{t}"' for t in tokens)
-                rows = conn.execute(
-                    "SELECT canonical_id, bm25(cap_fts, 10.0, 4.0, 1.0) AS rank_score FROM cap_fts WHERE cap_fts MATCH ? LIMIT 50",
-                    (fts_q,),
-                ).fetchall()
-                for row in rows:
-                    lexical_scores[row["canonical_id"]] = max(0.01, -float(row["rank_score"]))
-        finally:
-            conn.close()
-
-        # Explicit requested skills get priority lexical boost unless excluded
-        for cid, meta in all_rows.items():
-            slug = _slugify(meta["name"])
-            if slug in excluded_set or cid in excluded_set:
-                lexical_scores.pop(cid, None)
+        raw = self.route_discovery(query, client=client, requested=requested, excluded=excluded,
+                                   fusion=fusion, limit=limit)
+        items = []
+        seen = set()
+        for request in raw["requested"]:
+            matches = request.get("matches", [])
+            if "kind" not in request and request["status"] == "FOUND" and len(matches) == 1 and matches[0].get("canonical_id"):
+                match = matches[0]
+                if match["canonical_id"] not in seen:
+                    seen.add(match["canonical_id"])
+                    items.append(self._skill_projection(match, score=100.0, reason="explicit_verified"))
+        explicit_names = {item["name"].casefold() for item in items}
+        for candidate in raw["recommendations"]:
+            resolution = candidate.get("resolution") or {}
+            matches = resolution.get("matches", [])
+            if (candidate.get("kind") != "skill" or resolution.get("status") != "FOUND"
+                    or len(matches) != 1 or candidate["canonical_id"] in seen
+                    or candidate["name"].casefold() in explicit_names):
                 continue
-            if slug in requested_set or cid in requested_set:
-                lexical_scores[cid] = lexical_scores.get(cid, 0.0) + 100.0
-
-        vstore = VectorStore(self.paths.vectors_db) if self.provider.is_available() and self.paths.vectors_db.is_file() else None
-        try:
-            retriever = HybridRetriever(vector_store=vstore, provider=self.provider)
-            ranked = retriever.rank(
-                query=query,
-                lexical_scores=lexical_scores,
-                fusion=fusion,
-                top_k=max(limit * 3, 10),
-                abstention_min_score=0.001,
-            )
-        finally:
-            if vstore is not None:
-                vstore.close()
-
-        # Filter exclusions & apply SHA-256 validated memory boost
-        enriched: list[dict] = []
-        memory_applied = False
-        for item in ranked["items"]:
-            cid = item["canonical_id"]
-            meta = all_rows.get(cid)
-            if meta is None:
-                continue
-            slug = _slugify(meta["name"])
-            if slug in excluded_set or cid in excluded_set:
-                continue
-            mem_boost = self.memory.effective_score(cid, query=query, current_sha256=meta["sha256"])
-            if mem_boost != 0.0:
-                memory_applied = True
-            final_score = round(item["score"] + mem_boost, 6)
-            enriched.append(
-                {
-                    "canonical_id": cid,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "tier": meta["tier"],
-                    "sha256": meta["sha256"],
-                    "score": final_score,
-                    "memory_boost": mem_boost,
-                    "reason": item["reason"],
-                }
-            )
-        enriched.sort(key=lambda x: (x["score"], x["name"]), reverse=True)
-        final_items = enriched[:limit]
-
-        return {
-            "query": query,
-            "client": client,
-            "scope": scope,
-            "retrieval_mode": ranked["retrieval_mode"],
-            "provider": ranked["provider"],
-            "abstained": len(final_items) == 0,
-            "memory_applied": memory_applied,
-            "items": final_items,
-        }
+            seen.add(candidate["canonical_id"])
+            items.append(self._skill_projection(matches[0], score=candidate["ranking_score"],
+                                                 boost=candidate["memory_boost"], reason=candidate["ranking_reason"]))
+        items = items[:limit]
+        # Preserve unavailable-source diagnostics, but never let them outrank or load as active skills.
+        items.extend(self._unavailable_snapshots(query, requested or [], raw["excluded"], limit - len(items)))
+        return {"query": query, "client": client, "scope": scope, "retrieval_mode": raw["retrieval_mode"],
+                "provider": raw["provider"], "semantic_status": raw["semantic_status"], "abstained": not items,
+                "memory_applied": any(i["memory_boost"] != 0.0 for i in items), "items": items,
+                "requested": raw["requested"], "excluded": raw["excluded"], "diagnostics": raw["diagnostics"],
+                **({"workflow": raw["workflow"]} if scope == "plan" and "workflow" in raw else {})}
 
     def record_event(
         self,
@@ -345,40 +459,45 @@ class CapWikiEngine:
         *,
         event: MemoryEventType,
         query: str,
-        content_sha256: str,
+        content_sha256: str | None,
         note: str | None = None,
+        tier: str = "unknown",
+        outcome: str | None = None,
     ) -> dict:
-        return self.memory.record(
-            canonical_id,
-            event=event,
-            query=query,
-            content_sha256=content_sha256,
-            note=note,
-        )
+        from typing import get_args
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.retrieval import verified_skill_binding
+        from capwiki.core.wiki_index import WikiIndex
+
+        if event not in get_args(MemoryEventType):
+            raise ValueError(f"Unsupported lifecycle event: {event!r}")
+        self._refresh_config()
+        if (not self.config.telemetry_enabled
+                or os.environ.get("CAPABILITY_WIKI_NO_TELEMETRY", "").strip().lower() in {"1", "true", "yes"}):
+            return {"skipped": True, "reason": "telemetry_disabled"}
+        config = self._active_config()
+        if not (self.paths.root / "output/phase0-canonical-inventory.json").is_file():
+            return {"skipped": True, "reason": "skill_not_verified"}
+        with closing(open_inventory(self.paths.root, config=config)) as reg, closing(WikiIndex(self.paths.root, reg)) as index:
+            index.ensure()
+            match = verified_skill_binding(reg, index, canonical_id)
+            if not match:
+                return {"skipped": True, "reason": "skill_not_verified"}
+            if content_sha256 is not None and content_sha256 != match["digest"]:
+                return {"skipped": True, "reason": "revision_mismatch"}
+            return self.memory.record(
+                match["canonical_id"], event=event, query=query,
+                content_sha256=match["digest"], note=note, tier=tier, outcome=outcome,
+            )
 
     def ingest_document(self, src_path: Path) -> dict:
-        """LLM Wiki ingestion: copy source to raw/, write structured card in wiki/sources/, append log."""
-        init_obsidian_vault(self.paths)
-        src_path = Path(src_path)
-        raw_bytes = src_path.read_bytes()
-        sha = _sha256_bytes(raw_bytes)
-        raw_dest = self.paths.raw_dir / src_path.name
-        shutil.copy2(src_path, raw_dest)
+        return DocumentIngestion(self.paths).ingest(Path(src_path))
 
-        sources_dir = self.paths.wiki_dir / "sources"
-        sources_dir.mkdir(parents=True, exist_ok=True)
-        slug = _slugify(src_path.stem)
-        card = sources_dir / f"{slug}.md"
-        text = raw_bytes.decode("utf-8", errors="replace")
-        preview = " ".join(line.strip() for line in text.splitlines()[:5] if line.strip())[:300]
-        card.write_text(
-            f"---\nsource_file: {json.dumps(src_path.name)}\nprovenance: extracted\ncontent_sha256: {json.dumps(sha)}\n---\n\n# {src_path.stem}\n\n{preview}\n",
-            encoding="utf-8",
-        )
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with (self.paths.wiki_dir / "log.md").open("a", encoding="utf-8") as fh:
-            fh.write(f"- [{stamp}] Ingested [[{slug}]] (sha256:{sha[:12]})\n")
-        return {"raw_path": str(raw_dest), "wiki_card": str(card), "sha256": sha}
+    def ingestion_status(self) -> dict:
+        return DocumentIngestion(self.paths).status()
+
+    def reconcile_ingestion(self) -> dict:
+        return DocumentIngestion(self.paths).reconcile()
 
     def doctor(self, *, home: Path | None = None) -> dict:
         lint = lint_vault(self.paths)
@@ -392,6 +511,8 @@ class CapWikiEngine:
             "status": "ok",
             "instance": str(self.paths.root),
             "lint": lint,
+            "ingestion": self.ingestion_status(),
+            "curation_queue": get_status(self.paths.root / "output/phase0-queue.sqlite"),
             "runtimes_detected": runtimes,
             "semantic_provider_active": self.provider.name,
             "semantic_providers_available": available_providers,

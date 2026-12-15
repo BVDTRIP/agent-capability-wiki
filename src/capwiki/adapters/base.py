@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from capwiki.config.settings import SourceRoot
 
@@ -49,12 +49,17 @@ class RuntimeAdapter(ABC):
         env: dict[str, str],
         backups_dir: Path,
         dry_run: bool = True,
+        *,
+        write_text: Callable[[Path, str], None] | None = None,
+        expected_fingerprint: str | None = None,
     ) -> dict: ...
 
     @abstractmethod
+    def mcp_fingerprint(self, home: Path) -> str | None: ...
+
+    @abstractmethod
     def uninstall_mcp(
-        self,
-        home: Path,
-        backups_dir: Path,
-        dry_run: bool = True,
+        self, home: Path, backups_dir: Path, dry_run: bool = True, *,
+        write_text: Callable[[Path, str], None] | None = None,
+        expected_fingerprint: str | None = None,
     ) -> dict: ...

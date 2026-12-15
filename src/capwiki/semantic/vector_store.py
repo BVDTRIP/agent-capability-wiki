@@ -34,19 +34,23 @@ class VectorStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.db_path, timeout=30)
-        self.db.execute("PRAGMA user_version = 1")
-        self.db.execute(
-            """
-            CREATE TABLE IF NOT EXISTS vectors (
-                canonical_id TEXT PRIMARY KEY,
-                content_sha256 TEXT NOT NULL,
-                model TEXT NOT NULL,
-                dim INTEGER NOT NULL,
-                vector_blob BLOB NOT NULL
+        try:
+            self.db.execute("PRAGMA user_version = 1")
+            self.db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS vectors (
+                    canonical_id TEXT PRIMARY KEY,
+                    content_sha256 TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    dim INTEGER NOT NULL,
+                    vector_blob BLOB NOT NULL
+                )
+                """
             )
-            """
-        )
-        self.db.commit()
+            self.db.commit()
+        except Exception:
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()
@@ -58,23 +62,71 @@ class VectorStore:
         ).fetchone()
         return row[0] if row else None
 
-    def upsert(self, canonical_id: str, content_sha256: str, model: str, vector: list[float]) -> None:
-        self.db.execute(
-            """
-            INSERT INTO vectors (canonical_id, content_sha256, model, dim, vector_blob)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(canonical_id) DO UPDATE SET
-                content_sha256 = excluded.content_sha256,
-                model = excluded.model,
-                dim = excluded.dim,
-                vector_blob = excluded.vector_blob
-            """,
-            (canonical_id, content_sha256, model, len(vector), _pack(vector)),
-        )
-        self.db.commit()
+    def identities(self) -> dict[str, tuple[str, str]]:
+        return {
+            cid: (revision, model)
+            for cid, revision, model in self.db.execute(
+                "SELECT canonical_id, content_sha256, model FROM vectors"
+            )
+        }
 
-    def search(self, query_vector: list[float], *, top_k: int = 10) -> list[tuple[str, float]]:
-        rows = self.db.execute("SELECT canonical_id, vector_blob FROM vectors").fetchall()
-        scored = [(cid, _cosine(query_vector, _unpack(blob))) for cid, blob in rows]
-        scored.sort(key=lambda item: item[1], reverse=True)
+    def upsert(self, canonical_id: str, content_sha256: str, model: str, vector: list[float]) -> None:
+        self.upsert_many([(canonical_id, content_sha256, model, vector)])
+
+    def upsert_many(self, rows: list[tuple[str, str, str, list[float]]]) -> None:
+        data = []
+        for cid, revision, model, vector in rows:
+            if not vector or not all(math.isfinite(value) for value in vector):
+                raise ValueError("Invalid embedding")
+            blob = _pack(vector)
+            if not all(math.isfinite(value) for value in _unpack(blob)):
+                raise ValueError("Embedding exceeds float32 range")
+            data.append((cid, revision, model, len(vector), blob))
+        with self.db:
+            self.db.executemany(
+                """
+                INSERT INTO vectors (canonical_id, content_sha256, model, dim, vector_blob)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(canonical_id) DO UPDATE SET
+                    content_sha256 = excluded.content_sha256,
+                    model = excluded.model,
+                    dim = excluded.dim,
+                    vector_blob = excluded.vector_blob
+                """,
+                data,
+            )
+
+    def search(
+        self,
+        query_vector: list[float],
+        *,
+        top_k: int = 10,
+        allowed_ids: set[str] | None = None,
+        model: str | None = None,
+        revisions: dict[str, str] | None = None,
+    ) -> list[tuple[str, float]]:
+        if not query_vector or not all(math.isfinite(value) for value in query_vector):
+            raise ValueError("Invalid semantic query vector")
+        if model is None:
+            rows = self.db.execute(
+                "SELECT canonical_id, content_sha256, vector_blob FROM vectors WHERE dim=?",
+                (len(query_vector),),
+            )
+        else:
+            rows = self.db.execute(
+                "SELECT canonical_id, content_sha256, vector_blob FROM vectors WHERE dim=? AND model=?",
+                (len(query_vector), model),
+            )
+        scored = []
+        for cid, revision, blob in rows:
+            if allowed_ids is not None and cid not in allowed_ids:
+                continue
+            if revisions is not None and revisions.get(cid) != revision:
+                continue
+            if len(blob) != len(query_vector) * array.array("f").itemsize:
+                continue
+            score = _cosine(query_vector, _unpack(blob))
+            if math.isfinite(score):
+                scored.append((cid, score))
+        scored.sort(key=lambda item: (-item[1], item[0]))
         return scored[:top_k]

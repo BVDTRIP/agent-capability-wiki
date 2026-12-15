@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from capwiki.config.paths import InstancePaths
 from capwiki.core.client_inventory import resolve_resource
 from capwiki.core.inventory import ROOTS
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
@@ -41,20 +42,26 @@ class WikiIndex:
     def __init__(self, vault, registry, catalog=None, overlay_path=None):
         self.vault = Path(vault)
         self.wiki = self.vault / "wiki"
+        self.wiki_base = self.vault.resolve() / "wiki"
         self.output = self.vault / "output"
         self.registry = registry
         self.client_sources = {}
         self.catalog = catalog
-        if overlay_path is not None:
-            self.overlay_path = Path(overlay_path)
-        elif (self.output / "active-skill-semantic-overlay.json").is_file():
+        layout = InstancePaths(self.vault)
+        self.overlay_path = Path(overlay_path) if overlay_path is not None else layout.overlay_file
+        if overlay_path is None and not self.overlay_path.is_file():
             self.overlay_path = self.output / "active-skill-semantic-overlay.json"
-        else:
-            self.overlay_path = None
+        self.allow_legacy_overlay = overlay_path is not None or self.overlay_path.parent == self.output
+        self.graph_path = layout.skill_graph_file
         self.inventory_path = self.output / "phase0-canonical-inventory.json"
         self.inventory_stamp = stamp(self.inventory_path) if self.inventory_path.is_file() else None
         self.inventory = CanonicalInventory(self.inventory_path)
-        self.bases = getattr(registry, "_authorized_bases", None) or [base.resolve() for _, base in ROOTS]
+        if registry.policy is not None:
+            self.bases = [base.resolve() for source, base in registry.policy.roots
+                          if source.enabled and registry.policy.root_status(base) == "available"]
+        else:
+            bases = getattr(registry, "_authorized_bases", None)
+            self.bases = bases if bases is not None else [base.resolve() for _, base in ROOTS]
         self.db = sqlite3.connect(self.output / "phase0-retrieval.sqlite", timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -80,7 +87,7 @@ class WikiIndex:
             for name in ("phase0-canonical-inventory.json", "phase0-carbon-reconciliation.json",
                          "carbon-semantic-index.json")
         ]
-        stamps.append(stamp(self.overlay_path) if self.overlay_path and self.overlay_path.is_file() else None)
+        stamps.extend(stamp(path) if path.is_file() else None for path in (self.overlay_path, self.graph_path))
         return json.dumps(stamps)
 
     def ensure(self):
@@ -94,14 +101,36 @@ class WikiIndex:
             raise RuntimeError("Canonical inventory changed before indexing")
         raw = read_json(self.output / "carbon-semantic-index.json")
         reconciled = read_json(self.output / "phase0-carbon-reconciliation.json").get("matched_valid", {})
-        overlay_by_key = {}
-        if self.overlay_path and self.overlay_path.is_file():
-            for rec in read_json(self.overlay_path).get("skills", []):
-                if isinstance(rec, dict) and isinstance(rec.get("name"), str):
-                    overlay_by_key[normalized(rec["name"])] = rec
+        overlay_by_id = {}
+        legacy_overlay = {}
         targets = defaultdict(list)
         for cid, item in self.inventory.items.items():
             targets[item["key"]].append(cid)
+        for record in read_json(self.overlay_path).get("skills", []):
+            if not isinstance(record, dict):
+                continue
+            cid = record.get("canonical_skill_id")
+            if isinstance(cid, str):
+                item = self.inventory.items.get(cid)
+                if item and record.get("sha256") == item["digest"]:
+                    overlay_by_id[cid] = record
+            elif self.allow_legacy_overlay and isinstance(record.get("name"), str):
+                key = normalized(record["name"])
+                if len(targets[key]) == 1:
+                    legacy_overlay[targets[key][0]] = record
+
+        graph = read_json(self.graph_path)
+        graph_nodes = {
+            node["id"] for node in graph.get("nodes", [])
+            if node["id"] in self.inventory.items
+            and node.get("source_revision") == self.inventory.items[node["id"]]["digest"]
+        }
+        graph_neighbors = defaultdict(set)
+        for edge in graph.get("edges", []):
+            source, target = edge["source"], edge["target"]
+            if source in graph_nodes and target in graph_nodes and source != target:
+                graph_neighbors[source].add(target)
+                graph_neighbors[target].add(source)
         diagnostics = []
         changed = 0
         with self.db:
@@ -112,6 +141,9 @@ class WikiIndex:
             for area, kind in AREAS.items():
                 for path in (self.wiki / area).rglob("*.md"):
                     relative = path.relative_to(self.wiki).as_posix()
+                    if not _is_within_authorized(path, [self.wiki_base]):
+                        diagnostics.append(relative)
+                        continue
                     old = existing.pop(relative, None)
                     revision = stamp(path)
                     if old and old["stamp"] == revision and not rebuild:
@@ -143,7 +175,7 @@ class WikiIndex:
                     carbon = terms(*(original.get(key) for key in
                                     ("summary", "capabilities", "when_to_use", "domains", "aliases",
                                      "intents", "prerequisites", "dependencies", "examples"))) if associated else ""
-                    neighbors = []
+                    neighbors = sorted(graph_neighbors.get(cid, ()))[:12]
                     if associated:
                         for label in original.get("graph_neighbors", []):
                             if not isinstance(label, str):
@@ -162,9 +194,7 @@ class WikiIndex:
                     aliases = fields.get("aliases")
                     aliases = aliases if isinstance(aliases, list) else []
                     aliases = aliases + (item.get("aliases", []) if item else [])
-                    ov = overlay_by_key.get(normalized(name)) if page_kind == "skill" else None
-                    if ov is None and item and page_kind == "skill":
-                        ov = overlay_by_key.get(normalized(item["name"]))
+                    ov = (overlay_by_id.get(cid) or legacy_overlay.get(cid)) if page_kind == "skill" else None
                     fts_aliases = aliases + ([a for a in ov.get("aliases", []) if isinstance(a, str) and a.strip()] if ov else [])
                     if ov:
                         ov_semantic = terms(
@@ -178,7 +208,7 @@ class WikiIndex:
                     ).lastrowid
                     self.db.execute("INSERT INTO search(rowid,name,aliases,summary,body,carbon,graph) VALUES(?,?,?,?,?,?,?)", (
                         rowid, name, terms(fts_aliases), terms(fields.get("summary"), fields.get("domains")),
-                        body, carbon, terms(*neighbors, original.get("graph_community")) if associated else "",
+                        body, carbon, terms(*neighbors, original.get("graph_community") if associated else None),
                     ))
                     if page_kind == "skill":
                         self.db.executemany("INSERT INTO aliases VALUES(?,?)", (
@@ -202,7 +232,8 @@ class WikiIndex:
     def _current_page(self, row):
         page = self.wiki / row["path"]
         try:
-            return page if stamp(page) == row["stamp"] else None
+            return page if (_is_within_authorized(page, [self.wiki_base])
+                            and stamp(page) == row["stamp"]) else None
         except OSError:
             return None
 
@@ -211,6 +242,7 @@ class WikiIndex:
             row for row in self.inventory.skill_matches(self.registry, fields)
             if _is_within_authorized(Path(row["path"]), self.bases)
             and _is_within_authorized(Path(fields["source_path"]), self.bases)
+            and self.registry.available_path(fields["source_path"])
             and current_revision(row["path"], fields["source_revision"])
         ]
 
@@ -274,7 +306,7 @@ class WikiIndex:
                     "SELECT 1 FROM diagnostics WHERE cause='YAML_MISSING' AND path=? LIMIT 1",
                     (str(source),),
                 ).fetchone()
-                if not diagnosed or not _is_within_authorized(source, self.bases):
+                if not diagnosed or not _is_within_authorized(source, self.bases) or not self.registry.available_path(source):
                     return None
                 if not current_revision(source, item["digest"]):
                     return None
@@ -348,7 +380,8 @@ class WikiIndex:
         matches = (item.get("resolution") or {}).get("matches") or []
         return matches[0].get("digest") if matches and isinstance(matches[0], dict) else None
 
-    def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True):
+    def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True,
+               rank_candidates=None, candidate_allowed=None):
         if not words or limit <= 0:
             return []
         columns = ["name", "aliases", "summary", "body"]
@@ -359,7 +392,7 @@ class WikiIndex:
         expression = "{" + " ".join(columns) + "} : (" + " OR ".join(f'"{word}"' for word in words) + ")"
         excluded = set(excluded)
         caller_client = self.catalog.get("client") if isinstance(self.catalog, dict) else None
-        fetch_cap = max(limit * 6, 30) if (dedup or caller_client) else limit
+        fetch_cap = max(limit * 6, 50) if rank_candidates else max(limit * 6, 30) if (dedup or caller_client) else limit
         cursor = self.db.execute("""
             SELECT pages.*, bm25(search,10,6,3,0.3,?,?) AS score
             FROM search JOIN pages ON pages.id=search.rowid
@@ -368,10 +401,13 @@ class WikiIndex:
         results = []
         for row in cursor:
             result = self.evaluate(row)
-            if result is not None and normalized(result["name"]) not in excluded:
+            if (result is not None and normalized(result["name"]) not in excluded
+                    and (candidate_allowed is None or candidate_allowed(result))):
                 results.append({**result, "score": row["score"]})
                 if len(results) >= fetch_cap:
                     break
+        if rank_candidates is not None:
+            results = rank_candidates(self, results, candidate_allowed, limit)
         if not dedup:
             if caller_client:
                 results.sort(

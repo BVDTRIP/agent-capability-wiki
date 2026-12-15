@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "fix/*"]
   pull_request:
     branches: [main]
 
@@ -23,6 +23,7 @@ jobs:
         working-directory: ui
         run: |
           npm ci
+          npm test
           npm run build
       - name: Stage UI asset
         shell: bash

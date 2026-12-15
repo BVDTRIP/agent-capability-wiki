@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ChatToolCalls } from "@astryxdesign/core/Chat";
@@ -6,7 +6,8 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
-import type { OperationalState, SkillDiscoveryRun } from "../types/activity";
+import type { OperationalState, SkillDiscoveryRun, SkillItem } from "../types/activity";
+import { feedbackArguments, type FeedbackOutcome } from "../feedback";
 
 const STATE_META: Record<
   OperationalState,
@@ -31,21 +32,32 @@ function toToolStatus(state: OperationalState): "pending" | "running" | "complet
 
 interface Props {
   runs: SkillDiscoveryRun[];
-  onFeedback?: (skill: string, outcome: "used" | "ignored", provenance: string) => void;
+  onFeedback?: (run: SkillDiscoveryRun, item: SkillItem, outcome: FeedbackOutcome) => Promise<void>;
 }
 
 export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
-  const [feedbackMap, setFeedbackMap] = useState<Record<string, "used" | "ignored">>({});
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, FeedbackOutcome | "pending">>({});
+  const sentOrPending = useRef(new Set<string>());
   const [lastFeedbackNote, setLastFeedbackNote] = useState<string>("");
 
-  function handleFeedback(skill: string, outcome: "used" | "ignored", provenance: string) {
-    setFeedbackMap((prev) => ({ ...prev, [skill]: outcome }));
-    const cmd = `agent_skill_router.py feedback --skill ${skill} --outcome ${outcome} --tier ${provenance.toLowerCase()}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(cmd).catch(() => {});
+  async function handleFeedback(run: SkillDiscoveryRun, item: SkillItem, outcome: FeedbackOutcome, key: string) {
+    if (!onFeedback || sentOrPending.current.has(key)) return;
+    sentOrPending.current.add(key);
+    setFeedbackMap((prev) => ({ ...prev, [key]: "pending" }));
+    setLastFeedbackNote("");
+    try {
+      await onFeedback(run, item, outcome);
+      setFeedbackMap((prev) => ({ ...prev, [key]: outcome }));
+      setLastFeedbackNote(`Feedback registrato per ${item.name}`);
+    } catch (error) {
+      sentOrPending.current.delete(key);
+      setFeedbackMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setLastFeedbackNote(error instanceof Error ? error.message : "Registrazione non riuscita");
     }
-    setLastFeedbackNote(`Feedback [${outcome}] registrato per ${skill}`);
-    onFeedback?.(skill, outcome, provenance);
   }
 
   const calls = runs.map((run) => ({
@@ -94,9 +106,11 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
             <VStack gap={2}>
               {latest.items.map((item, idx) => {
                 const st = STATE_META[item.state];
-                const fb = feedbackMap[item.name];
+                const key = `${latest.id}-${item.canonicalId ?? item.name}-${item.contentSha256 ?? ""}`;
+                const fb = feedbackMap[key];
+                const canFeedback = !!onFeedback && !!feedbackArguments(runs, latest, item, "used");
                 return (
-                  <VStack key={`${latest.id}-${item.name}`} gap={2}>
+                  <VStack key={key} gap={2}>
                     {idx > 0 && <Divider />}
                     <HStack justify="between" align="center" gap={3} wrap="wrap">
                       <VStack gap={1}>
@@ -111,20 +125,20 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
                           {item.reason}
                         </Text>
                       </VStack>
-                      <HStack gap={1} align="center">
-                        <Button
-                          label="Usa"
-                          size="sm"
-                          variant={fb === "used" ? "primary" : "secondary"}
-                          onClick={() => handleFeedback(item.name, "used", item.provenance)}
-                        />
-                        <Button
-                          label="Ignora"
-                          size="sm"
-                          variant={fb === "ignored" ? "destructive" : "ghost"}
-                          onClick={() => handleFeedback(item.name, "ignored", item.provenance)}
-                        />
-                      </HStack>
+                      {canFeedback && (
+                        <HStack gap={1} align="center">
+                          {fb === "pending" ? <Spinner size="sm" /> : fb ? (
+                            <Badge label={fb === "used" ? "Uso registrato" : "Feedback negativo registrato"} variant="neutral" />
+                          ) : (
+                            <>
+                              <Button label="Conferma uso" size="sm" variant="secondary"
+                                onClick={() => void handleFeedback(latest, item, "used", key)} />
+                              <Button label="Ignora" size="sm" variant="ghost"
+                                onClick={() => void handleFeedback(latest, item, "ignored", key)} />
+                            </>
+                          )}
+                        </HStack>
+                      )}
                     </HStack>
                   </VStack>
                 );

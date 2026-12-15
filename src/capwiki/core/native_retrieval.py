@@ -7,7 +7,7 @@ import sys
 from capwiki.core.registry import normalized
 
 
-NATIVE = Path.home() / ".agents/cold-skills/engineering/llm-wiki/skills/llm-wiki/scripts/wiki_search.py"
+NATIVE = Path(__file__).resolve().parents[1] / "assets/llm-wiki/skills/llm-wiki/scripts/wiki_search.py"
 
 
 def search(vault, query, limit):

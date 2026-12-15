@@ -2,11 +2,13 @@ import hashlib
 import os
 import re
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 
 import yaml
 
 from capwiki.core.catalog_parser import parse_catalog_markdown
+from capwiki.core.source_policy import is_reparse_point
 
 
 def normalized(value):
@@ -55,6 +57,13 @@ def marketplace(record):
     return ""
 
 
+def _is_junction(path):
+    try:
+        return is_reparse_point(path)
+    except FileNotFoundError:
+        return False
+
+
 def _is_within_authorized(target, authorized_bases):
     try:
         resolved = target.resolve(strict=True)
@@ -70,8 +79,9 @@ def _is_within_authorized(target, authorized_bases):
 
 
 class Registry:
-    def __init__(self, path=":memory:"):
-        self.db = sqlite3.connect(path)
+    def __init__(self, path=":memory:", *, policy=None):
+        self.policy = policy
+        self.db = sqlite3.connect(path, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS skills(
@@ -128,7 +138,7 @@ class Registry:
         rows = self.db.execute("SELECT cause, COUNT(*) AS n FROM diagnostics GROUP BY cause ORDER BY n DESC")
         return {row["cause"]: row["n"] for row in rows}
 
-    def scan(self, roots, *, strict=False):
+    def scan(self, roots, *, strict=False, policy=None, transaction=True):
         records, errors = [], []
         self.reused = 0
         authorized_bases = []
@@ -144,12 +154,20 @@ class Registry:
                 raise OSError(f"{path}: {error}")
             errors.append((str(path), str(error), cause or classify_error(error)))
 
-        with self.db:
-            # Serialize publishers, while existing readers retain the committed snapshot.
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.db if transaction else nullcontext():
+            # A caller may own one transaction spanning scan and catalog ingestion.
+            if transaction:
+                self.db.execute("BEGIN IMMEDIATE")
             previous = {row["path"]: row for row in self.db.execute("SELECT * FROM skills")}
             for source, root in roots:
                 root = Path(root).absolute()
+                if policy is not None:
+                    if policy.matching_root(root) is None:
+                        continue
+                    state = policy.root_status(root)
+                    if state != "available":
+                        unavailable(root, f"root unavailable ({state})", "ROOT_UNAVAILABLE")
+                        continue
                 if not root.is_dir():
                     unavailable(root, "root unavailable", "ROOT_UNAVAILABLE")
                     continue
@@ -169,14 +187,19 @@ class Registry:
                     subfolders = []
                     skill_file = None
                     for entry in entries:
-                        if entry.name == "SKILL.md" and entry.is_file():
+                        epath = Path(entry.path)
+                        if policy is not None and policy.matching_root(epath) is None:
+                            continue
+                        if os.path.normcase(entry.name) == os.path.normcase("SKILL.md") and entry.is_file():
                             skill_file = Path(entry.path)
                             continue
                         if entry.name in {".git", "node_modules", ".venv", "__pycache__"}:
                             continue
-                        epath = Path(entry.path)
-                        is_link = entry.is_symlink() or epath.is_junction()
+                        is_link = entry.is_symlink() or _is_junction(epath)
                         if is_link:
+                            if policy is not None and policy.status(epath) != "available":
+                                errors.append((str(epath), "unauthorized or unavailable link", "OUTSIDE_BOUNDARY"))
+                                continue
                             if not epath.exists():
                                 unavailable(epath, "broken junction or symlink", "BROKEN_LINK")
                                 continue
@@ -203,6 +226,14 @@ class Registry:
                     if skill_file is None:
                         continue
                     path = skill_file
+                    if policy is not None:
+                        state = policy.status(path)
+                        if state in {"unsafe", "revoked"}:
+                            errors.append((str(path), "unauthorized skill path", "OUTSIDE_BOUNDARY"))
+                            continue
+                        if state != "available":
+                            unavailable(path, "skill unavailable during scan")
+                            continue
                     if path.is_symlink() and not _is_within_authorized(path, authorized_bases):
                         unavailable(path, "skill symlink target outside authorized roots", "OUTSIDE_BOUNDARY")
                         continue
@@ -214,25 +245,26 @@ class Registry:
                     )
                     try:
                         before = path.stat()
-                        old = previous.get(str(path))
-                        if old and (old["source"], old["plugin"], old["version"], old["modified"], old["size"]) == (
-                            source, plugin, version, before.st_mtime_ns, before.st_size
-                        ) and old["compliance"] == "STANDARD":
-                            records.append((
-                                old["name"], old["key"], old["description"], old["source"],
-                                old["plugin"], old["version"], old["path"], old["digest"],
-                                old["modified"], old["size"], old["compliance"],
-                            ))
-                            self.reused += 1
-                            continue
                         content = path.read_bytes()
                         after = path.stat()
                         if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
                             raise OSError("source changed during scan")
+                        digest = hashlib.sha256(content).hexdigest()
+                        old = previous.get(str(path))
+                        if old and (old["source"], old["plugin"], old["version"], old["digest"]) == (
+                            source, plugin, version, digest
+                        ) and old["compliance"] == "STANDARD":
+                            records.append((
+                                old["name"], old["key"], old["description"], old["source"],
+                                old["plugin"], old["version"], old["path"], old["digest"],
+                                before.st_mtime_ns, before.st_size, old["compliance"],
+                            ))
+                            self.reused += 1
+                            continue
                         name, desc = metadata(content)
                         records.append((
                             name, normalized(name), desc, source, plugin, version, str(path),
-                            hashlib.sha256(content).hexdigest(), before.st_mtime_ns, before.st_size, "STANDARD",
+                            digest, before.st_mtime_ns, before.st_size, "STANDARD",
                         ))
                     except OSError as exc:
                         unavailable(path, exc)
@@ -245,19 +277,23 @@ class Registry:
                 "INSERT OR REPLACE INTO skills VALUES (?,?,?,?,?,?,?,?,?,?,?)", records
             )
 
-    def ingest_catalogs(self, catalogs, *, authorized_bases=None):
+    def ingest_catalogs(self, catalogs, *, authorized_bases=None, policy=None, strict=False, transaction=True):
         """Ingest Markdown catalogs (INDEX.md, AWESOME_INDEX.md) with 100% representation."""
         summary = {}
         allowed_bases = list(authorized_bases) if authorized_bases is not None else list(getattr(self, "_authorized_bases", []))
         for _, catalog_path in catalogs:
+            # A catalog is a data source, not a grant to read its parent directory.
+            if policy is not None:
+                continue
             try:
                 p = Path(catalog_path).resolve().parent
                 if p not in allowed_bases:
                     allowed_bases.append(p)
             except OSError:
                 pass
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self.db if transaction else nullcontext():
+            if transaction:
+                self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("DELETE FROM catalog_entries")
             self.db.execute("DELETE FROM aliases")
             self.db.execute("DELETE FROM skills WHERE compliance='LEGACY_NON_STANDARD'")
@@ -278,10 +314,15 @@ class Registry:
             legacy_skills = []
 
             for catalog_name, catalog_path in catalogs:
+                if strict and not Path(catalog_path).is_file():
+                    raise OSError("catalog unavailable")
                 parsed = parse_catalog_markdown(catalog_path, catalog_name)
                 counts = {"total": len(parsed), "available": 0, "legacy_non_standard": 0, "missing": 0, "broken_link": 0, "outside_boundary": 0}
                 for item in parsed:
                     declared = Path(item["declared_path"])
+                    if policy is not None and not declared.is_absolute():
+                        declared = Path(catalog_path).parent / declared
+                    declared = declared.absolute() if policy is not None else declared
                     declared_str = str(declared)
                     key = normalized(item["catalog_name"])
                     short_key = normalized(item["short_name"])
@@ -290,15 +331,19 @@ class Registry:
                     resolved_str = ""
                     target_skill_path = ""
 
-                    matched = existing_by_path.get(str(declared.absolute()).casefold())
-                    if matched is None and declared.is_file():
+                    denied = policy is not None and policy.status(declared) in {"revoked", "unsafe"}
+                    matched = None if denied else existing_by_path.get(str(declared.absolute()).casefold())
+                    if not denied and matched is None and declared.is_file():
                         try:
                             resolved_str = str(declared.resolve())
                             matched = existing_by_real.get(resolved_str.casefold())
                         except OSError:
                             resolved_str = ""
 
-                    if matched is not None:
+                    if denied:
+                        status = compliance = "OUTSIDE_BOUNDARY"
+                        counts["outside_boundary"] += 1
+                    elif matched is not None:
                         status = "AVAILABLE"
                         compliance = matched.get("compliance") or "STANDARD"
                         resolved_str = resolved_str or matched["path"]
@@ -342,7 +387,7 @@ class Registry:
                                 status = "BROKEN_LINK"
                                 compliance = "BROKEN_LINK"
                                 counts["broken_link"] += 1
-                    elif declared.is_symlink() or declared.parent.is_junction():
+                    elif declared.is_symlink() or _is_junction(declared.parent):
                         status = "BROKEN_LINK"
                         compliance = "BROKEN_LINK"
                         counts["broken_link"] += 1
@@ -388,6 +433,9 @@ class Registry:
             cat["total"] += row["n"]
         return cov
 
+    def available_path(self, path):
+        return (self.policy is None or self.policy.status(path) == "available") and Path(path).is_file()
+
     def resolve(self, requested):
         results = []
         for raw in requested:
@@ -405,7 +453,7 @@ class Registry:
                 dict(row) for row in self.db.execute(
                     "SELECT * FROM skills WHERE key=? ORDER BY plugin DESC, source, path",
                     (norm_key,),
-                ) if Path(row["path"]).is_file()
+                ) if self.available_path(row["path"])
             ]
             # Fallback to catalog aliases (strict: never strip an explicit namespace)
             if not rows:
@@ -421,7 +469,7 @@ class Registry:
                         dict(row) for row in self.db.execute(
                             f"SELECT * FROM skills WHERE path IN ({placeholders}) ORDER BY plugin DESC, source, path",
                             alias_paths,
-                        ) if Path(row["path"]).is_file()
+                        ) if self.available_path(row["path"])
                     ]
             for row in rows:
                 row["marketplace"] = marketplace(row)

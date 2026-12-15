@@ -343,3 +343,93 @@ def test_process_batch_curate_end_to_end_with_contradiction(tmp_path: Path) -> N
 
     beta_card = (vault / "wiki" / "entities" / "capabilities" / "beta.md").read_text(encoding="utf-8")
     assert "[[entities/capabilities/alpha]]" in beta_card
+
+
+def test_stale_batch_commit_cannot_complete_new_revision(tmp_path):
+    vault = tmp_path / "vault"
+    inventory = _make_sample_inventory(vault)
+    item = inventory["items"][0]
+    source = Path(item["source_path"])
+    _create_inventory_sqlite(vault, [(item["name"], item["key"], source, item["description"])])
+    sync_incremental(vault)
+    db = vault / "output/phase0-queue.sqlite"
+    old_batch, claimed = claim_batch(db, 1)
+    assert len(claimed) == 1
+    old_item = json.loads((vault / "output/phase0-canonical-inventory.json").read_text(encoding="utf-8"))["items"][0]
+    card = vault / "wiki/entities/capabilities/alpha.md"
+    card.parent.mkdir(parents=True)
+    card.write_text(render_v2_card(item=old_item, carbon_data=None, relations=[], valid_targets=set(), extracted={}), encoding="utf-8")
+    source.write_text("---\nname: alpha\ndescription: changed revision\n---\n", encoding="utf-8")
+    _create_inventory_sqlite(vault, [("alpha", "alpha", source, "changed revision")])
+    sync_incremental(vault)
+    new_batch, new_claimed = claim_batch(db, 1)
+    assert new_batch != old_batch and new_claimed[0]["digest"] != claimed[0]["digest"]
+    result = commit_batch(vault, db, old_batch, [{"canonical_id": claimed[0]["canonical_id"], "card_path": str(card)}])
+    assert result["done"] == 0 and result["failed"] == 1
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT status,batch_id,digest FROM queue_items").fetchone() == ("IN_PROGRESS", new_batch, new_claimed[0]["digest"])
+    wrong_revision = commit_batch(vault, db, new_batch, [{"canonical_id": claimed[0]["canonical_id"], "card_path": str(card)}])
+    assert wrong_revision["done"] == 0 and wrong_revision["failed"] == 1
+    assert get_status(db)["failed"] == 1
+
+
+def test_abandoned_claim_is_reported_and_explicit_recovery_preserves_cards(tmp_path):
+    from capwiki.config.paths import InstancePaths
+    from capwiki.config.settings import CapWikiConfig, SourceRoot
+    from capwiki.core.engine import CapWikiEngine
+
+    root = tmp_path / "skills"
+    root.mkdir()
+    source = root / "SKILL.md"
+    source.write_text("---\nname: sample\ndescription: fixture v1\n---\n", encoding="utf-8")
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    engine = CapWikiEngine(paths, config=CapWikiConfig(sources=[SourceRoot(name="sample", path=str(root))]))
+    assert engine.scan_and_sync()["scan_complete"]
+    card = paths.capabilities_dir / "sample.md"
+    initial = card.read_bytes()
+    source.write_text("---\nname: sample\ndescription: fixture v2\n---\n", encoding="utf-8")
+    from capwiki.core.inventory import ensure_fresh_inventory
+    ensure_fresh_inventory(paths.root, config=engine.config, force=True)
+    sync_incremental(paths.root)
+    db = paths.root / "output/phase0-queue.sqlite"
+    batch, claims = claim_batch(db, 1)
+    assert len(claims) == 1
+    result = engine.scan_and_sync()
+    assert not result["scan_complete"]
+    assert result["source_errors"][0]["error"] == "incomplete_curation_queue"
+    assert card.read_bytes() == initial
+    from capwiki.core.phase0_batch import requeue_batch
+    assert requeue_batch(db, batch)["eligible"] == 1
+    assert get_status(db)["in_progress"] == 1
+    assert requeue_batch(db, "nonexistent", dry_run=False)["requeued"] == 0
+    assert requeue_batch(db, batch, dry_run=False)["requeued"] == 1
+    assert requeue_batch(db, batch, dry_run=False)["requeued"] == 0
+    assert card.read_bytes() == initial
+    assert engine.scan_and_sync()["scan_complete"]
+    assert "fixture v2" in card.read_text(encoding="utf-8")
+    assert get_status(db)["done"] == 1
+
+
+def test_requeued_worker_cannot_publish_card_after_losing_claim(tmp_path, monkeypatch):
+    from capwiki.core import phase0_batch
+    vault = tmp_path / "vault"
+    inventory = _make_sample_inventory(vault)
+    output = vault / "output"
+    output.mkdir(parents=True)
+    (output / "phase0-canonical-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    db = output / "phase0-queue.sqlite"
+    init_queue_db(db, inventory)
+    render = phase0_batch.render_v2_card
+
+    def lose_claim(*args, **kwargs):
+        content = render(*args, **kwargs)
+        batch = get_status(db)["active_batches"][0]["batch_id"]
+        assert phase0_batch.requeue_batch(db, batch, dry_run=False)["requeued"] == 1
+        return content
+
+    monkeypatch.setattr(phase0_batch, "render_v2_card", lose_claim)
+    result = process_batch_curate(vault, batch_size=1)
+    assert result["cards_written"] == 0
+    assert result["failed"] == 1
+    assert not list((vault / "wiki").rglob("*.md"))
+    assert get_status(db)["pending_update"] == 1

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import Literal
 
 from capwiki.semantic.providers import SemanticProvider
@@ -23,8 +24,36 @@ class HybridRetriever:
         abstention_min_score: float = 0.0,
         rrf_k: int = 60,
         semantic_weight: float = 0.65,
+        eligible_ids: set[str] | None = None,
+        model: str | None = None,
+        revisions: dict[str, str] | None = None,
     ) -> dict:
-        if not self.provider.is_available() or self.vector_store is None:
+        raw_sem_hits = {}
+        semantic_status = "unavailable"
+        if self.vector_store is not None and eligible_ids != set():
+            try:
+                if self.provider.is_available():
+                    query_vectors = self.provider.embed([query])
+                    if len(query_vectors) != 1:
+                        raise ValueError("Unexpected query embedding count")
+                    expected_dim = getattr(self.provider, "dim", None)
+                    if expected_dim is not None and len(query_vectors[0]) != expected_dim:
+                        raise ValueError("Unexpected query embedding dimension")
+                    raw_sem_hits = dict(self.vector_store.search(
+                        query_vectors[0], top_k=max(top_k * 4, 20), allowed_ids=eligible_ids,
+                        model=model, revisions=revisions,
+                    ))
+                    semantic_status = "no_relevant_hits"
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, OverflowError, sqlite3.Error) as exc:
+                semantic_status = f"failed:{type(exc).__name__}"
+        elif self.vector_store is not None:
+            semantic_status = "no_eligible_vectors"
+        sem_hits = {
+            cid: score
+            for cid, score in raw_sem_hits.items()
+            if score > 0 and (cid in lexical_scores or score >= 0.25)
+        }
+        if not sem_hits:
             ordered = sorted(lexical_scores.items(), key=lambda x: x[1], reverse=True)
             items = [
                 {
@@ -39,18 +68,12 @@ class HybridRetriever:
             ]
             return {
                 "retrieval_mode": "degraded_lexical",
+                "semantic_status": semantic_status,
                 "provider": self.provider.name,
                 "abstained": len(items) == 0,
                 "items": items,
             }
 
-        q_vec = self.provider.embed([query])[0]
-        raw_sem_hits = dict(self.vector_store.search(q_vec, top_k=max(top_k * 4, 20)))
-        sem_hits = {
-            cid: score
-            for cid, score in raw_sem_hits.items()
-            if cid in lexical_scores or score >= 0.25
-        }
         all_ids = set(lexical_scores.keys()) | set(sem_hits.keys())
 
         lex_ranked = {cid: idx + 1 for idx, (cid, _) in enumerate(sorted(lexical_scores.items(), key=lambda x: x[1], reverse=True))}
@@ -83,6 +106,7 @@ class HybridRetriever:
         top = combined[:top_k]
         return {
             "retrieval_mode": "hybrid",
+            "semantic_status": "used",
             "provider": self.provider.name,
             "abstained": len(top) == 0,
             "items": top,

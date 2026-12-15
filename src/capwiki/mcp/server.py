@@ -8,11 +8,13 @@ Exposes:
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -20,12 +22,13 @@ from fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
 from capwiki.config.paths import InstancePaths
+from capwiki.config.settings import CapWikiConfig
 from capwiki.mcp.activity_presenter import normalize_router_payload, render_markdown
 from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
-from capwiki.core.feedback import recall_memory_skills, record_usage_event
-from capwiki.core.inventory import ensure_fresh_inventory
+from capwiki.core.feedback import lifecycle_usage_record, recall_memory_skills, record_usage_event
+from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.registry import Registry
-from capwiki.core.retrieval import _match_tier, route_structured
+from capwiki.core.retrieval import _match_tier, route_structured, verified_skill_binding
 from capwiki.core.wiki_index import WikiIndex
 
 VAULT = InstancePaths.resolve().root
@@ -50,7 +53,8 @@ SEARCH_UI_META = {
 
 
 def _telemetry_enabled() -> bool:
-    return os.environ.get("CAPABILITY_WIKI_NO_TELEMETRY", "").strip().lower() not in {"1", "true", "yes"}
+    return (os.environ.get("CAPABILITY_WIKI_NO_TELEMETRY", "").strip().lower() not in {"1", "true", "yes"}
+            and CapWikiConfig.load(InstancePaths.resolve(VAULT).config_file).telemetry_enabled)
 
 
 def _safe_log_usage(skill: str, event: str, *, tier: str = "unknown", outcome: str = "", task: str = "") -> None:
@@ -74,9 +78,12 @@ def skill_discovery_app_html() -> str:
     return "<html><body><p>UI bundle non trovato. Esegui <code>npm run build</code> in ui/.</p></body></html>"
 
 
+_KNOWN_CLIENTS = {"antigravity", "codex", "claude_code", "opencode", "gemini_cli", "cursor", "generic"}
+
+
 def _default_client(client: str | None) -> str:
-    val = (client or os.environ.get("ACW_CLIENT") or "antigravity").strip().lower()
-    return val if val in {"antigravity", "codex"} else "antigravity"
+    val = (client or os.environ.get("ACW_CLIENT") or "").strip().lower()
+    return val if val in _KNOWN_CLIENTS else "generic"
 
 
 @mcp.tool(title="Skill Discovery", meta=SEARCH_UI_META)
@@ -104,6 +111,7 @@ def search_skills(
     limit: int | None = None,
     requested: list[str] | None = None,
     excluded: list[str] | None = None,
+    fusion: Literal["rrf", "weighted_linear"] = "rrf",
 ) -> CallToolResult:
     """Search local Agent Capability Wiki skills and render the unified Astryx Skill Discovery UI.
 
@@ -116,29 +124,29 @@ def search_skills(
     eff_limit = limit if (isinstance(limit, int) and limit > 0) else (5 if scope_norm == "plan" else 3)
 
     t0 = time.perf_counter()
-    ensure_fresh_inventory(VAULT)
-    reg = Registry(VAULT / "output/inventory.sqlite")
-    try:
-        catalog = (
-            load_codex_catalog(Path.home() / ".codex/config.toml")
-            if eff_client == "codex"
-            else load_antigravity_catalog()
+    inst_paths = InstancePaths.resolve(VAULT)
+    if inst_paths.config_file.is_file() or inst_paths.retrieval_db.is_file():
+        from capwiki.core.engine import CapWikiEngine
+
+        raw = CapWikiEngine(inst_paths).route_discovery(
+            query, client=eff_client, requested=requested, excluded=excluded, limit=eff_limit, fusion=fusion,
         )
-        payload = {
-            "task": query,
-            "requested": requested or [],
-            "excluded": excluded or [],
-            "discover_additional": True,
-        }
-        raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload, limit=eff_limit, client_catalog=catalog)
-    finally:
-        reg.close()
+        memory_items = []
+    else:
+        ensure_fresh_inventory(VAULT)
+        with closing(open_inventory(VAULT)) as reg:
+            catalog = (load_codex_catalog(Path.home() / ".codex/config.toml")
+                       if eff_client == "codex" else load_antigravity_catalog())
+            payload = {"task": query, "requested": requested or [], "excluded": excluded or [],
+                       "discover_additional": True}
+            raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
+                                   limit=eff_limit, client_catalog=catalog)
+            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     raw["backend_used"] = "capability-wiki"
     raw["router_ms"] = elapsed_ms
 
-    memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2)
     activity = normalize_router_payload(raw, query=query, memory_items=memory_items)
     if scope_norm == "task":
         activity["workflow"] = None
@@ -148,6 +156,8 @@ def search_skills(
         "query": query or "(nessuna query)",
         "state": activity["state"],
         "backend": activity["backend"],
+        "retrievalMode": raw.get("retrieval_mode", "degraded_lexical"),
+        "semanticStatus": raw.get("semantic_status", "not_requested"),
         "latencyMs": elapsed_ms,
         "items": [
             {
@@ -156,6 +166,7 @@ def search_skills(
                 "state": it["state"],
                 "reason": it.get("description") or it.get("reason", ""),
                 "canonicalId": it.get("canonical_id", ""),
+                "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
             }
             for it in activity["items"][:eff_limit]
         ],
@@ -172,7 +183,10 @@ def search_skills(
         }
 
     for it in activity["items"][:eff_limit]:
-        _safe_log_usage(it["name"], "recommended", tier=it.get("tier", "unknown"), task=query)
+        if it.get("state") in {"candidate", "selected", "memory_recall"}:
+            identity = it.get("canonical_id") if inst_paths.config_file.is_file() else it["name"]
+            if identity:
+                _safe_log_usage(identity, "recommended", tier=it.get("tier", "unknown"), task=query)
 
     md = render_markdown(activity, variant="unified", scope=scope_norm)
     return CallToolResult(
@@ -187,7 +201,7 @@ def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] |
         return None, "", f"Invalid skill identifier (path traversal blocked): {identifier!r}"
 
     ensure_fresh_inventory(VAULT)
-    reg = Registry(VAULT / "output/inventory.sqlite")
+    reg = open_inventory(VAULT)
     match = None
     canonical_id = ""
     try:
@@ -196,6 +210,13 @@ def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] |
             if client == "codex"
             else load_antigravity_catalog()
         )
+        if (VAULT / "config.toml").is_file():
+            with closing(WikiIndex(VAULT, reg, catalog)) as index:
+                index.ensure()
+                match = verified_skill_binding(reg, index, ident)
+                if match is None:
+                    return None, "", f"Skill identity or revision not verified: {ident}"
+                return match, match["canonical_id"], None
         if "::" in ident:
             idx = WikiIndex(VAULT, reg, catalog)
             try:
@@ -240,17 +261,23 @@ def _list_skill_resources(skill_dir: Path) -> list[str]:
     return resources
 
 
-def _read_bounded_text(path: Path) -> tuple[str, int, bool]:
-    """Read at most MAX_SKILL_BYTES+1 bytes safely, blocking binary files and handling UTF-8 boundaries."""
+def _read_bounded_text(path: Path, *, fingerprint=False) -> tuple[str, int, bool, str | None]:
+    """Bound the returned text; optionally hash the full stream used for loading."""
+    digest = None
     with path.open("rb") as fh:
         raw_bytes = fh.read(MAX_SKILL_BYTES + 1)
+        if fingerprint:
+            hasher = hashlib.sha256(raw_bytes)
+            for chunk in iter(lambda: fh.read(64 * 1024), b""):
+                hasher.update(chunk)
+            digest = hasher.hexdigest()
     if b"\x00" in raw_bytes[:8192]:
-        return "", len(raw_bytes), True
+        return "", len(raw_bytes), True, digest
     truncated = len(raw_bytes) > MAX_SKILL_BYTES
     text = raw_bytes[:MAX_SKILL_BYTES].decode("utf-8-sig", errors="replace")
     if truncated:
         text += f"\n\n[TRUNCATED: file exceeded {MAX_SKILL_BYTES} bytes limit]"
-    return text, min(len(raw_bytes), MAX_SKILL_BYTES), False
+    return text, min(len(raw_bytes), MAX_SKILL_BYTES), False, digest
 
 
 @mcp.tool(title="Read Skill", meta={"ui": {"resourceUri": APP_URI}})
@@ -267,7 +294,9 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
             content=[TextContent(type="text", text=f"Indexed skill file missing on disk: {skill_path}")],
         )
 
-    text, read_len, is_binary = _read_bounded_text(skill_path)
+    text, read_len, is_binary, digest = _read_bounded_text(skill_path, fingerprint=True)
+    if digest != match.get("digest"):
+        return CallToolResult(isError=True, content=[TextContent(type="text", text="Skill revision changed during load; rescan before reading.")])
     if is_binary:
         return CallToolResult(
             isError=True,
@@ -283,9 +312,15 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
 
     skill_name = match.get("name") or identifier
     source = match.get("source") or "unknown"
-    _safe_log_usage(skill_name, "selected", tier=source, outcome="used", task=f"read_skill:{identifier}")
+    if (VAULT / "config.toml").is_file():
+        from capwiki.core.engine import CapWikiEngine
 
-    header = f"# {skill_name}\n- canonical_id: `{canonical_id}`\n- source: `{source}`\n- path: `{skill_path}`\n\n"
+        CapWikiEngine(InstancePaths.resolve(VAULT)).record_event(
+            canonical_id, event="loaded", query=f"read_skill:{identifier}",
+            content_sha256=digest, tier=source,
+        )
+
+    header = f"# {skill_name}\n- canonical_id: `{canonical_id}`\n- content_sha256: `{digest}`\n- source: `{source}`\n- path: `{skill_path}`\n\n"
     run_obj = {
         "id": f"load-{int(time.time() * 1000)}",
         "query": f"read_skill({skill_name})",
@@ -299,6 +334,7 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
                 "state": "loaded",
                 "reason": f"Caricata in contesto ({read_len} byte)",
                 "canonicalId": canonical_id,
+                "contentSha256": digest,
             }
         ],
     }
@@ -330,7 +366,7 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
             content=[TextContent(type="text", text=f"Resource not found or outside skill directory: {relative_path}")],
         )
 
-    text, _, is_binary = _read_bounded_text(target)
+    text, _, is_binary, _ = _read_bounded_text(target)
     if is_binary:
         return CallToolResult(
             isError=True,
@@ -343,17 +379,24 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
 
 
 @mcp.tool(title="Record Skill Feedback")
-def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown") -> dict[str, Any]:
-    """Record explicit skill usage feedback (used/useful/ignored) into SkillMemoryStore and legacy ledger."""
+def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown", query: str = "", content_sha256: str | None = None) -> dict[str, Any]:
+    """Record a single revision-bound outcome in the original usage ledger."""
     if not _telemetry_enabled():
-        return {"skipped": True, "reason": "CAPABILITY_WIKI_NO_TELEMETRY=1"}
-    from capwiki.memory.store import SkillMemoryStore
+        return {"skipped": True, "reason": "telemetry_disabled"}
+    if outcome not in {"used", "useful", "ignored"}:
+        raise ValueError(f"Unsupported usage outcome: {outcome!r}")
+    from capwiki.core.engine import CapWikiEngine
 
-    mem_event = "outcome_negative" if outcome == "ignored" else "outcome_positive"
-    SkillMemoryStore(InstancePaths.resolve(VAULT).usage_log).record(
-        skill, event=mem_event, query="", content_sha256=""
+    paths = InstancePaths.resolve(VAULT)
+    if not paths.config_file.is_file():
+        return record_usage_event(VAULT, skill, "selected", tier=tier, outcome=outcome, task=query)
+    entry = CapWikiEngine(paths).record_event(
+        skill, event="outcome_negative" if outcome == "ignored" else "outcome_positive",
+        query=query, content_sha256=content_sha256, tier=tier, outcome=outcome,
     )
-    return record_usage_event(VAULT, skill, "selected", tier=tier, outcome=outcome)
+    if entry.get("skipped"):
+        return entry
+    return lifecycle_usage_record(entry, tier=tier, outcome=outcome)
 
 
 def main() -> None:

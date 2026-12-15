@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
@@ -38,8 +42,24 @@ def main(argv: list[str] | None = None) -> int:
     p_search = sub.add_parser("search", help="Search capabilities using lexical/hybrid retrieval + memory")
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("--scope", choices=["task", "plan"], default="task")
+    p_search.add_argument("--client", default="generic", choices=["generic", "codex", "antigravity", "cursor", "opencode", "claude_code", "gemini_cli"])
+    p_search.add_argument("--requested", action="append", help="Explicit requested capability (repeatable)")
+    p_search.add_argument("--excluded", action="append", help="Excluded capability (repeatable)")
     p_search.add_argument("--fusion", choices=["rrf", "weighted_linear"], default="rrf")
     p_search.add_argument("--json", action="store_true", dest="as_json")
+
+    p_library = sub.add_parser("query-library", help="Search the synchronized skill catalogs")
+    p_library.add_argument("query", nargs="+")
+    p_library.add_argument("--top", type=int, default=5)
+    p_library.add_argument("--json", action="store_true", dest="as_json")
+    p_library.add_argument("--carbon", action="store_true")
+
+    p_graph = sub.add_parser("graph", help="Navigate the synchronized skill graph")
+    graph_actions = p_graph.add_subparsers(dest="action", required=True)
+    graph_actions.add_parser("query").add_argument("query")
+    p_graph_path = graph_actions.add_parser("path")
+    p_graph_path.add_argument("source")
+    p_graph_path.add_argument("target")
 
     sub.add_parser("providers", help="Inspect available semantic providers")
 
@@ -47,9 +67,19 @@ def main(argv: list[str] | None = None) -> int:
     wiki_sub = p_wiki.add_subparsers(dest="wiki_action")
     p_ingest = wiki_sub.add_parser("ingest", help="Ingest a source document into raw/ and wiki/sources/")
     p_ingest.add_argument("file", help="Path to source document")
+    wiki_sub.add_parser("reconcile", help="Recover pending document versions from verified raw objects")
+
+    p_prepare = wiki_sub.add_parser("prepare", help="Prepare a raw source using the original LLM Wiki helper")
+    p_prepare.add_argument("file")
+    p_query = wiki_sub.add_parser("query", help="Search the original LLM Wiki")
+    p_query.add_argument("query")
+    p_query.add_argument("--limit", type=int, default=10)
 
     p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
     p_doc.add_argument("--home", help="Override home directory")
+    p_requeue = sub.add_parser("requeue-batch", help="Recover an explicitly identified abandoned curation batch")
+    p_requeue.add_argument("batch_id", help="Batch ID reported by doctor")
+    p_requeue.add_argument("--apply", action="store_true", help="Apply only after confirming the old worker is stopped")
     sub.add_parser("lint", help="Lint Obsidian wikilinks")
     sub.add_parser("backup", help="Create a SHA-256 verified backup zip")
 
@@ -77,36 +107,141 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "init":
+        from capwiki.adapters.registry import ALL_ADAPTERS
+
         paths.ensure_dirs()
         init_obsidian_vault(paths)
         home = Path(args.home) if args.home else Path.home()
         runtimes = detect_all_runtimes(home)
         cfg = CapWikiConfig.load(paths.config_file)
+        if not paths.config_file.exists():
+            discovered_sources = []
+            for adapter in ALL_ADAPTERS:
+                discovered_sources.extend(adapter.discover_sources(home))
+            cfg.sources = discovered_sources
+            cfg.semantic.provider = "local_hash"
         cfg.save(paths.config_file)
-        print(f"CapWiki initialized at {paths.root} ({len(runtimes)} runtime(s) detected)")
+        sync_summary = CapWikiEngine(paths, config=cfg).scan_and_sync(home=home)
+        if not sync_summary["scan_complete"]:
+            print(json.dumps(sync_summary, indent=2))
+            return 1
+        print(
+            f"CapWiki initialized at {paths.root} "
+            f"({len(runtimes)} runtime(s) detected, {sync_summary['skills_indexed']} skill(s) indexed, "
+            f"provider={sync_summary['provider']})"
+        )
         return 0
 
     if args.command in ("scan", "sync"):
         engine = CapWikiEngine(paths)
         home = Path(args.home) if args.home else None
-        print(json.dumps(engine.scan_and_sync(home=home), indent=2))
+        summary = engine.scan_and_sync(home=home)
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["scan_complete"] else 1
+
+    if args.command == "requeue-batch":
+        from capwiki.core.phase0_batch import requeue_batch
+
+        print(json.dumps(requeue_batch(paths.root / "output/phase0-queue.sqlite", args.batch_id, dry_run=not args.apply), indent=2))
         return 0
 
     if args.command == "search":
         engine = CapWikiEngine(paths)
-        res = engine.search(args.query, scope=args.scope, fusion=args.fusion)
+        res = engine.search(args.query, scope=args.scope, fusion=args.fusion, client=args.client,
+                            requested=args.requested, excluded=args.excluded)
         if args.as_json:
             print(json.dumps(res, indent=2))
         else:
             print(f"[{res['retrieval_mode']}] {len(res['items'])} result(s)")
             for item in res["items"]:
-                print(f"- {item['name']} ({item['score']}): {item['description']}")
+                print(f"- {item['name']} ({item['score']}, {item['availability']}): {item['description']}")
         return 0
+
+    if args.command == "query-library":
+        from capwiki.core.query_library import query_library
+
+        if args.top < 1:
+            parser.error("--top must be positive")
+        result = query_library(paths, " ".join(args.query), max_results=args.top, use_carbon=args.carbon)
+        if args.as_json:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            for tier in ("tier1_local", "tier2_awesome", "tier3_mcp"):
+                for item in result[tier]:
+                    print(f"{item['score']:.2f} {item['name']} ({tier})")
+        return 0
+
+    if args.command == "graph":
+        from capwiki.core.inventory import open_inventory
+        from capwiki.core.phase0_binding import current_revision
+
+        try:
+            snapshot = json.loads(paths.skill_graph_file.read_text(encoding="utf-8"))
+            if snapshot.get("navigation") != "graphify" or not paths.graphify_file.is_file():
+                raise ValueError("This instance has no Graphify graph. Run sync with Graphify installed.")
+            graph_text = paths.graphify_file.read_text(encoding="utf-8")
+            if hashlib.sha256(graph_text.encode("utf-8")).hexdigest() != snapshot.get("graphify_sha256"):
+                raise ValueError("Graph data and source snapshot differ. Run sync.")
+            registry = open_inventory(paths.root)
+            try:
+                policy = registry.policy
+                for item in snapshot["nodes"]:
+                    if "source_revision" not in item:
+                        continue
+                    source = item["source_file"]
+                    if (
+                        policy is None or policy.status(source) != "available"
+                        or not current_revision(source, item["source_revision"])
+                    ):
+                        raise ValueError("Graph source authorization or revision changed. Run sync.")
+            finally:
+                registry.close()
+            operands = [args.query] if args.action == "query" else [args.source, args.target]
+            if any(value.startswith("-") for value in operands):
+                raise ValueError("Graph operands must not start with a dash.")
+            with TemporaryDirectory(prefix=".graph-query-", dir=paths.graphify_file.parent) as temp:
+                graph = Path(temp) / "graph.json"
+                graph.write_text(graph_text, encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-B", "-m", "graphify", args.action, *operands,
+                     "--graph", str(graph)],
+                    cwd=paths.root, check=False, timeout=30,
+                ).returncode
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     if args.command == "providers":
         provs = [LexicalOnlyProvider(), LocalHashEmbedProvider(), FastEmbedProvider(), OllamaProvider()]
         print(json.dumps([{"name": p.name, "available": p.is_available()} for p in provs], indent=2))
         return 0
+
+    if args.command == "wiki" and args.wiki_action in {"prepare", "query"}:
+        from capwiki.core.native_retrieval import NATIVE, search
+        try:
+            if args.wiki_action == "query":
+                result = search(paths.root, args.query, args.limit)
+            else:
+                source = Path(args.file).resolve(strict=True)
+                if not source.is_file() or not source.is_relative_to(paths.raw_dir.resolve()):
+                    raise ValueError("Source must be inside this instance's raw directory")
+                completed = subprocess.run(
+                    [sys.executable, "-B", str(NATIVE.with_name("ingest_source.py")),
+                     "--vault", str(paths.root), "--source", str(source), "--json"],
+                    check=True, capture_output=True, encoding="utf-8", timeout=30,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                )
+                result = json.loads(completed.stdout)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+
+    if args.command == "wiki" and args.wiki_action == "reconcile":
+        summary = CapWikiEngine(paths).reconcile_ingestion()
+        print(json.dumps(summary, indent=2))
+        return 1 if summary["pending_versions"] else 0
 
     if args.command == "wiki" and args.wiki_action == "ingest":
         engine = CapWikiEngine(paths)
@@ -141,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "memory":
-        store = SkillMemoryStore(paths.usage_log)
+        store = SkillMemoryStore.for_instance(paths)
         if args.action == "stats":
             print(json.dumps({"events": len(store._read_entries())}))
         elif args.action == "export":
@@ -166,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=not args.apply,
             )
         print(json.dumps(res, indent=2))
-        return 0
+        return 1 if res.get("reason") in {"ownership_conflict", "ownership_unverified"} else 0
 
     if args.command == "ui":
         serve_ui(paths, port=args.port)

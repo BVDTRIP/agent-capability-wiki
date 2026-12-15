@@ -161,8 +161,10 @@ def recommendations(registry, documents, query, limit):
     try:
         # Keep the fields separate so the curated knowledge can be ablated.
         connection.execute("CREATE VIRTUAL TABLE search USING fts5(name, description, summary, page UNINDEXED)")
-        rows = registry.db.execute("SELECT DISTINCT name, description FROM skills")
-        connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", (tuple(row) for row in rows))
+        rows = registry.db.execute("SELECT name, description, path FROM skills")
+        records = {(row["name"], row["description"]) for row in rows
+                   if registry.available_path(row["path"])}
+        connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", sorted(records))
         connection.executemany(
             "INSERT INTO search VALUES (?, ?, ?, ?)",
             ((row["name"], row["description"], summary, page) for row, summary, page, _ in documents.values()),
@@ -305,6 +307,7 @@ def route(
     discover_additional=True,
     wiki_index=None,
     dedup=True,
+    rank_candidates=None,
 ):
     if wiki_index is None and wiki_directory is not None and native_vault is None:
         directory = Path(wiki_directory).resolve()
@@ -319,7 +322,7 @@ def route(
                         registry, wiki_directory, query, explicit_names, limit,
                         client_catalog=client_catalog, excluded_names=excluded_names,
                         discover_additional=discover_additional, wiki_index=index,
-                        dedup=dedup,
+                        dedup=dedup, rank_candidates=rank_candidates,
                     )
     documents, diagnostics = knowledge(registry, wiki_directory) if wiki_index is None else ({}, [])
     aliases = wiki_index if wiki_index is not None else {}
@@ -331,7 +334,8 @@ def route(
     excluded_identities = set()
     excluded_paths = set()
     for ex_name in excluded:
-        ex_res = registry.resolve([ex_name])[0]
+        exact_excluded = wiki_index.exact(ex_name) if wiki_index is not None and "::" in ex_name else None
+        ex_res = (exact_excluded or {}).get("resolution") or registry.resolve([ex_name])[0]
         ex_matches = list(ex_res.get("matches", []))
         if not ex_matches:
             ex_matches = list(aliases.get(normalized(ex_name), []))
@@ -403,11 +407,51 @@ def route(
                 result["matches"] = winners
                 result["status"] = "FOUND"
                 result["disambiguated_from"] = len(scored)
+        if wiki_index is not None and result.get("status") == "FOUND" and len(result.get("matches", [])) == 1:
+            match = result["matches"][0]
+            if match.get("variant_id") and not match.get("canonical_id"):
+                bindings = wiki_index.get(normalized(match["name"]), [])
+                ids = {binding["canonical_id"] for binding in bindings
+                       if binding.get("variant_id") == match["variant_id"] and binding.get("canonical_id")}
+                if len(ids) == 1:
+                    result["matches"] = [{**match, "canonical_id": ids.pop()}]
+        # A configured facade must not describe a Registry match as loadable
+        # without the original current canonical Wiki binding.
+        if rank_candidates is not None and "kind" not in result and result.get("status") == "FOUND":
+            matches = result.get("matches", [])
+            match = matches[0] if len(matches) == 1 else {}
+            exact = wiki_index.exact(match["canonical_id"]) if match.get("canonical_id") else None
+            verified = (exact.get("resolution") or {}).get("matches", []) if exact else []
+            if not (len(verified) == 1 and verified[0].get("variant_id") == match.get("variant_id")
+                    and (exact["resolution"] or {}).get("status") == "FOUND"):
+                result["matches"] = []
+                result["status"] = "NOT_LOADABLE"
+            else:
+                result["matches"] = verified
         requested.append(result)
+
+    blocked_names = set()
+    if rank_candidates is not None:
+        for request in requested:
+            if "kind" not in request and request["status"] in {"AMBIGUOUS", "CONFLICT", "NOT_LOADABLE"}:
+                blocked_names.add(normalized(request["requested"]))
+                blocked_names.update(normalized(match["name"]) for match in request.get("matches", []) if match.get("name"))
+
+    def candidate_allowed(item):
+        if normalized(item["name"]) in excluded_keys or normalized(item["name"]) in blocked_names:
+            return False
+        item_matches = (item.get("resolution") or {}).get("matches", [])
+        return not any(
+            m.get("identity") in excluded_identities or
+            str(m.get("path", "")).casefold() in excluded_paths
+            for m in item_matches
+        )
+
     if discover_additional:
         ranking_limit = limit + len(excluded_keys)
         ranked = (
-            wiki_index.search(_content_terms(query), ranking_limit, excluded=excluded_keys, dedup=dedup)
+            wiki_index.search(_content_terms(query), ranking_limit, excluded=excluded_keys, dedup=dedup,
+                              rank_candidates=rank_candidates, candidate_allowed=candidate_allowed)
             if wiki_index is not None else recommendations(registry, documents, query, ranking_limit)
         )
         filtered_query = " ".join(_content_terms(query))
@@ -485,6 +529,7 @@ def route_structured(
     client_catalog=None,
     wiki_index=None,
     dedup=True,
+    rank_candidates=None,
 ):
     return route(
         registry,
@@ -499,4 +544,102 @@ def route_structured(
         discover_additional=bool(payload.get("discover_additional", True)),
         wiki_index=wiki_index,
         dedup=dedup,
+        rank_candidates=rank_candidates,
     )
+
+
+def verified_skill_binding(reg, index, skill, excluded=()):
+    result = route_structured(
+        reg, index.wiki / "entities/capabilities",
+        {"requested": [skill], "excluded": list(excluded), "discover_additional": False},
+        wiki_index=index, client_catalog=index.catalog,
+    )["requested"][0]
+    matches = result.get("matches", [])
+    if result.get("status") != "FOUND" or len(matches) != 1:
+        return None
+    match = matches[0]
+    cid = match.get("canonical_id")
+    exact = index.exact(cid) if cid else None
+    if not exact or (exact.get("resolution") or {}).get("status") != "FOUND":
+        return None
+    verified = exact["resolution"]["matches"][0]
+    return verified if verified["variant_id"] == match["variant_id"] else None
+
+
+class VerifiedRanking:
+    """Optional embedding and usage ranking over the original WikiIndex candidates."""
+
+    def __init__(self, *, query, provider, vectors, model, memory, fusion):
+        self.query = query
+        self.provider = provider
+        self.vectors = vectors
+        self.model = model
+        self.memory = memory
+        self.fusion = fusion
+        self.mode = "degraded_lexical"
+        self.semantic_status = "not_requested"
+
+    def __call__(self, index, lexical, allowed, limit):
+        from capwiki.semantic.hybrid import HybridRetriever
+        from capwiki.core.feedback import recall_memory_skills
+
+        candidates = {item["canonical_id"]: item for item in lexical}
+        best = max((-float(item["score"]) for item in lexical), default=1.0)
+        lexical_scores = {cid: max(1e-12, -float(item["score"])) / max(best, 1e-12)
+                          for cid, item in candidates.items()}
+
+        def verified(cid):
+            item = candidates.get(cid) or index.exact(cid)
+            if (item and item.get("kind") == "skill"
+                    and (item.get("resolution") or {}).get("status") == "FOUND"
+                    and (allowed is None or allowed(item))):
+                matches = item["resolution"]["matches"]
+                if len(matches) == 1:
+                    candidates[cid] = item
+                    return matches[0].get("digest")
+            return None
+
+        revisions = {}
+        vector_failure = None
+        identities = {}
+        if self.vectors is not None:
+            try:
+                identities = self.vectors.identities()
+            except (OSError, sqlite3.Error) as exc:
+                vector_failure = f"failed:{type(exc).__name__}"
+            for cid, (revision, model) in identities.items():
+                if model != self.model:
+                    continue
+                canonical = index.inventory.items.get(cid)
+                if canonical and canonical.get("digest") == revision and verified(cid) == revision:
+                    revisions[cid] = revision
+        result = HybridRetriever(vector_store=self.vectors, provider=self.provider).rank(
+            query=self.query, lexical_scores=lexical_scores, fusion=self.fusion,
+            top_k=max(50, limit * 3), abstention_min_score=0.001,
+            eligible_ids=set(revisions), model=self.model, revisions=revisions,
+        )
+        self.mode = result["retrieval_mode"]
+        self.semantic_status = vector_failure or result["semantic_status"]
+        scores = {item["canonical_id"]: item for item in result["items"]}
+
+        def validate_memory(cid, digest):
+            if verified(cid) == digest:
+                return {"canonical_id": cid}
+            return None
+
+        for item in recall_memory_skills(index.vault, self.query, limit=max(2, limit), validate=validate_memory):
+            cid = item["canonical_id"]
+            scores.setdefault(cid, {"score": 0.0, "reason": "memory_recall"})
+        output = []
+        for cid, rank in scores.items():
+            item = candidates[cid]
+            digest = index._item_digest(item) if item.get("kind") == "skill" else None
+            boost = self.memory.effective_score(cid, query=self.query, current_sha256=digest) if digest else 0.0
+            score = round(rank["score"] + boost, 6)
+            if rank["score"] == 0.0 and boost <= 0.0:
+                continue
+            output.append({**item, "score": -score, "ranking_score": score, "memory_boost": boost,
+                           "ranking_reason": rank["reason"],
+                           "lexical_score": rank.get("lexical_score", 0.0),
+                           "semantic_score": rank.get("semantic_score", 0.0)})
+        return sorted(output, key=lambda item: (item["score"], item["canonical_id"]))

@@ -110,15 +110,26 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         body = await request.json()
+        if not isinstance(body, dict) or any(
+            body.get(key) is not None and (not isinstance(body[key], list)
+                                           or not all(isinstance(value, str) for value in body[key]))
+            for key in ("requested", "excluded")
+        ):
+            return JSONResponse({"error": "Invalid capability request"}, status_code=400)
+        if body.get("scope", "task") not in ("task", "plan") or body.get("fusion", "rrf") not in ("rrf", "weighted_linear"):
+            return JSONResponse({"error": "Invalid retrieval options"}, status_code=400)
         query = str(body.get("query", "")).strip()
         engine = CapWikiEngine(paths)
-        return JSONResponse(engine.search(query, scope=body.get("scope", "task"), fusion=body.get("fusion", "rrf")))
+        return JSONResponse(engine.search(query, scope=body.get("scope", "task"), fusion=body.get("fusion", "rrf"),
+                                          client=body.get("client", "generic"), requested=body.get("requested"),
+                                          excluded=body.get("excluded")))
 
     async def api_sync(request: Request) -> JSONResponse:
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         engine = CapWikiEngine(paths)
-        return JSONResponse(engine.scan_and_sync())
+        summary = engine.scan_and_sync()
+        return JSONResponse(summary, status_code=200 if summary["scan_complete"] else 503)
 
     async def api_wiki_page(request: Request) -> JSONResponse:
         if not _authorized(request):
@@ -135,7 +146,7 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
     async def api_memory(request: Request) -> JSONResponse:
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        store = SkillMemoryStore(paths.usage_log)
+        store = SkillMemoryStore.for_instance(paths)
         entries = store._read_entries()
         return JSONResponse({"events_count": len(entries), "recent": entries[-20:]})
 
@@ -143,14 +154,16 @@ def create_app(paths: InstancePaths, *, token: str | None = None) -> tuple[Starl
         if not _authorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         body = await request.json()
-        store = SkillMemoryStore(paths.usage_log)
-        entry = store.record(
-            str(body["canonical_id"]),
-            event=body.get("event", "used"),
-            query=str(body.get("query", "")),
-            content_sha256=str(body.get("content_sha256", "")),
-        )
-        return JSONResponse(entry)
+        try:
+            entry = CapWikiEngine(paths).record_event(
+                str(body["canonical_id"]),
+                event=body.get("event", "used"),
+                query=str(body.get("query", "")),
+                content_sha256=str(body.get("content_sha256", "")),
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(entry, status_code=409 if entry.get("skipped") else 200)
 
     async def api_runtimes(request: Request) -> JSONResponse:
         if not _authorized(request):

@@ -131,14 +131,14 @@ def _write_fingerprint(path, value):
         Path(name).unlink(missing_ok=True)
 
 
-def ensure_fresh_inventory(vault, *, roots=None, catalogs=None, force=False):
+def ensure_fresh_inventory(vault, *, roots=None, catalogs=None, force=False, config=None):
     """Refresh the original Registry, using instance authorization when configured."""
     vault = Path(vault)
-    configured = (vault / "config.toml").is_file()
+    configured = config is not None or (vault / "config.toml").is_file()
     policy = None
     explicit = roots is not None or catalogs is not None
     if configured:
-        allowed_roots, allowed_catalogs, policy = configured_sources(vault)
+        allowed_roots, allowed_catalogs, policy = configured_sources(vault, config=config)
         # Explicit selections cannot widen persisted authorization.
         def select(allowed, requested):
             if requested is None:

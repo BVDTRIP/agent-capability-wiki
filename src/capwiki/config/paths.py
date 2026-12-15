@@ -58,6 +58,22 @@ class InstancePaths:
         return self.data_dir / "vectors.sqlite"
 
     @property
+    def overlay_file(self) -> Path:
+        return self.data_dir / "active-skill-semantic-overlay.json"
+
+    @property
+    def overlay_cache_file(self) -> Path:
+        return self.data_dir / "overlay-enrichment-cache.json"
+
+    @property
+    def skill_graph_file(self) -> Path:
+        return self.data_dir / "skill-graph.json"
+
+    @property
+    def graph_report_file(self) -> Path:
+        return self.wiki_dir / "GRAPH_REPORT.md"
+
+    @property
     def memory_dir(self) -> Path:
         return self.root / "memory"
 

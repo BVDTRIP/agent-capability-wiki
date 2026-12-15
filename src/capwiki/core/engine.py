@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -13,8 +12,9 @@ from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig, SourceRoot
 from capwiki.core.document_ingestion import DocumentIngestion
-from capwiki.core.registry import Registry
-from capwiki.core.source_policy import SourcePolicy, absolute_path, is_reparse_point
+from capwiki.core.inventory import configured_sources, ensure_fresh_inventory
+from capwiki.core.phase0_batch import process_batch_curate, sync_incremental
+from capwiki.core.source_policy import SourcePolicy, absolute_path
 from capwiki.memory.store import MemoryEventType, SkillMemoryStore
 from capwiki.obsidian.lint import lint_vault
 from capwiki.obsidian.vault import init_obsidian_vault
@@ -34,24 +34,6 @@ _SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 
 def _slugify(name: str) -> str:
     return _SAFE_SLUG_RE.sub("-", name.casefold()).strip("-") or "unnamed"
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _parse_skill_frontmatter(text: str) -> tuple[str, str]:
-    name = ""
-    desc = ""
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            for line in parts[1].splitlines():
-                if line.startswith("name:"):
-                    name = line.split(":", 1)[1].strip().strip("\"'")
-                elif line.startswith("description:"):
-                    desc = line.split(":", 1)[1].strip().strip("\"'")
-    return name, desc
 
 
 def resolve_provider(cfg: CapWikiConfig) -> SemanticProvider:
@@ -115,7 +97,7 @@ class CapWikiEngine:
         sources = self.config.sources
         if not self.paths.config_file.exists() and self._source_override is not None:
             sources = self._source_override
-        return SourcePolicy(list(sources), self.config.exclusions)
+        return SourcePolicy([src for src in sources if src.tier != 'catalog'], self.config.exclusions, allow_authorized_links=True)
 
     def _save_source_states(self, states: list[tuple[str, str, str, str | None]]) -> None:
         conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
@@ -161,158 +143,74 @@ class CapWikiEngine:
             self._source_override = None
         policy = self._source_policy()
         discovered: dict[str, dict] = {}
-        source_errors: list[dict] = []
-        source_states: list[tuple[str, str, str, str | None]] = []
-
-        def raise_walk_error(error: OSError) -> None:
-            raise error
-
-        for src in active_sources:
-            root = absolute_path(src.path)
-            if not src.enabled or policy.matching_root(root) is None:
-                source_states.append((str(root), src.name, "disabled", None))
-                continue
-            try:
-                root_state = policy.root_status(root)
-                if root_state == "unsafe":
-                    source_states.append((str(root), src.name, "unsafe", "UnsafeSource"))
-                    source_errors.append({"source": src.name, "error": "UnsafeSource"})
-                    continue
-                if root_state != "available":
-                    raise OSError("Source unavailable")
-                for directory, dirs, files in os.walk(root, onerror=raise_walk_error):
-                    base = Path(directory)
-                    dirs[:] = [
-                        name for name in dirs
-                        if policy.matching_root(base / name) is not None
-                        and not is_reparse_point(base / name)
-                    ]
-                    filename = next((name for name in files if os.path.normcase(name) == os.path.normcase("SKILL.md")), None)
-                    if filename is None:
-                        continue
-                    skill_md = base / filename
-                    state = policy.status(skill_md)
-                    if state == "unavailable":
-                        raise OSError("Capability became unavailable during scan")
-                    if state != "available":
-                        continue
-                    if not skill_md.is_file():
-                        continue
-                    raw_bytes = skill_md.read_bytes()
-                    sha = _sha256_bytes(raw_bytes)
-                    text = raw_bytes.decode("utf-8", errors="replace")
-                    fm_name, fm_desc = _parse_skill_frontmatter(text)
-                    name = fm_name or skill_md.parent.name
-                    cid = f"skill::{_slugify(name)}"
-                    if cid not in discovered:
-                        discovered[cid] = {
-                            "canonical_id": cid,
-                            "name": name,
-                            "description": fm_desc,
-                            "body": text[:4000],
-                            "sha256": sha,
-                            "tier": src.tier,
-                            "client": src.client or "generic",
-                            "source_path": str(skill_md.resolve()),
-                        }
-                source_states.append((str(root), src.name, "available", None))
-            except (OSError, RuntimeError) as exc:
-                source_states.append((str(root), src.name, "unavailable", type(exc).__name__))
-                source_errors.append({"source": src.name, "error": type(exc).__name__})
-
-        self._save_source_states(source_states)
-        # A partial scan is not an authoritative snapshot. Keep the last
-        # published index and every card untouched until a scan succeeds.
-        if source_errors:
-            return {
-                "scan_complete": False,
-                "source_errors": source_errors,
-                "skills_indexed": 0,
-                "cards_written": 0,
-                "cards_removed": 0,
-                "vectors_updated": 0,
-                "provider": self.provider.name,
-            }
-
-        # Only update cards created by this engine and still matching the
-        # exact bytes previously written. Existing untracked cards (including
-        # legacy imports) and user-edited cards remain user-owned.
-        cards_written = 0
-        cards_preserved = 0
-        cards_dir = self.paths.capabilities_dir
-        if not cards_dir.resolve().is_relative_to(self.paths.root.resolve()):
-            raise ValueError("Capability card directory escapes the instance")
-        conn = sqlite3.connect(self.paths.retrieval_db, timeout=30)
+        states = []
+        errors = []
+        config = self.config
+        if sources is not None and not self.paths.config_file.exists():
+            config = config.model_copy(update={"sources": active_sources})
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS generated_cards (
-                    filename TEXT PRIMARY KEY,
-                    canonical_id TEXT NOT NULL,
-                    written_sha256 TEXT NOT NULL
-                )
-            """)
-            for cid, item in discovered.items():
-                slug = _slugify(item["name"])
-                card_path = cards_dir / f"{slug}.md"
-                card_text = (
-                    f"---\n"
-                    f"canonical_id: {json.dumps(cid)}\n"
-                    f"name: {json.dumps(item['name'])}\n"
-                    f"tier: {json.dumps(item['tier'])}\n"
-                    f"client: {json.dumps(item['client'])}\n"
-                    f"provenance: extracted\n"
-                    f"content_sha256: {json.dumps(item['sha256'])}\n"
-                    f"status: active\n"
-                    f"---\n\n"
-                    f"# {item['name']}\n\n"
-                    f"{item['description'] or 'No description provided.'}\n"
-                )
-                data = card_text.encode("utf-8")
-                if card_path.is_symlink() or getattr(card_path, "is_junction", lambda: False)():
-                    cards_preserved += 1
+            roots, catalogs, _ = configured_sources(self.paths.root, config=config)
+            if sources is not None and self.paths.config_file.exists():
+                selected = {absolute_path(src.path) for src in active_sources if src.enabled}
+                if selected != {path for _, path in (*roots, *catalogs)}:
+                    return {
+                        "scan_complete": False, "source_errors": [{"error": "subset_would_replace_inventory"}],
+                        "skills_indexed": 0, "cards_written": 0, "cards_removed": 0,
+                        "vectors_updated": 0, "provider": self.provider.name,
+                    }
+            ensure_fresh_inventory(self.paths.root, roots=roots, catalogs=catalogs, force=True, config=config)
+            sync_incremental(self.paths.root)
+            inventory = json.loads((self.paths.root / "output/phase0-canonical-inventory.json").read_text(encoding="utf-8"))
+            for item in inventory["items"]:
+                if item["kind"] != "skill":
                     continue
-                owned = conn.execute(
-                    "SELECT canonical_id, written_sha256 FROM generated_cards WHERE filename = ?",
-                    (card_path.name,),
-                ).fetchone()
-                if card_path.exists():
-                    if not card_path.is_file():
-                        cards_preserved += 1
-                        continue
-                    current = card_path.read_bytes()
-                    if owned != (cid, _sha256_bytes(current)):
-                        cards_preserved += 1
-                        continue
-                    if current == data:
-                        continue
-                    # Replace only a verified, unchanged generated card.
-                    fd, temp_name = tempfile.mkstemp(dir=cards_dir, prefix=".capwiki-", suffix=".tmp")
-                    try:
-                        with os.fdopen(fd, "wb") as stream:
-                            stream.write(data)
-                        if card_path.is_symlink() or card_path.read_bytes() != current:
-                            cards_preserved += 1
-                            continue
-                        os.replace(temp_name, card_path)
-                    finally:
-                        Path(temp_name).unlink(missing_ok=True)
-                else:
-                    # Exclusive creation cannot overwrite a concurrent import.
-                    try:
-                        with card_path.open("xb") as stream:
-                            stream.write(data)
-                    except FileExistsError:
-                        cards_preserved += 1
-                        continue
-                conn.execute(
-                    "INSERT OR REPLACE INTO generated_cards VALUES (?, ?, ?)",
-                    (card_path.name, cid, _sha256_bytes(data)),
-                )
-                cards_written += 1
-            conn.commit()
-        finally:
-            conn.close()
+                path = Path(item["source_path"])
+                if policy.status(path) != "available":
+                    raise OSError("canonical source became unavailable")
+                content_bytes = path.read_bytes()
+                if hashlib.sha256(content_bytes).hexdigest() != item["digest"]:
+                    raise OSError("canonical source changed")
+                src = next((src for src in config.sources if absolute_path(src.path) == policy.matching_root(path)), None)
+                content = content_bytes.decode("utf-8-sig", errors="replace")
+                discovered[item["canonical_id"]] = {
+                    "canonical_id": item["canonical_id"],
+                    "name": item["name"],
+                    "description": item["description"],
+                    "body": content[:4000],
+                    "content": content,
+                    "sha256": item["digest"],
+                    "tier": src.tier if src else "cold",
+                    "source_path": str(path),
+                }
+        except (OSError, RuntimeError) as exc:
+            errors.append({"source": "original_inventory", "error": type(exc).__name__})
+        for src in active_sources:
+            if src.tier == "catalog":
+                continue
+            root = absolute_path(src.path)
+            state = "disabled" if not src.enabled or policy.matching_root(root) is None else policy.root_status(root)
+            if errors and state == "available":
+                state = "unavailable"
+            states.append((str(root), src.name, state, errors[0]["error"] if errors else None))
+        self._save_source_states(states)
+        if errors:
+            return {"scan_complete": False, "source_errors": errors, "skills_indexed": 0,
+                    "cards_written": 0, "cards_removed": 0, "vectors_updated": 0,
+                    "provider": self.provider.name}
+        cards_written = cards_preserved = 0
+        while True:
+            self._refresh_config()
+            batch = process_batch_curate(
+                self.paths.root, skill_snapshot=discovered, source_policy=self._source_policy()
+            )
+            cards_written += batch["cards_written"]
+            cards_preserved += batch["cards_preserved"]
+            if batch["failed"]:
+                return {"scan_complete": False, "source_errors": batch["failures"],
+                        "skills_indexed": 0, "cards_written": cards_written, "cards_removed": 0,
+                        "vectors_updated": 0, "provider": self.provider.name}
+            if not batch["remaining"] or not batch["claimed"]:
+                break
 
         # Missing cards are never deleted automatically. The complete scan
         # below invalidates absent retrieval entries, not the knowledge files.
@@ -360,6 +258,29 @@ class CapWikiEngine:
             finally:
                 vstore.close()
 
+        from capwiki.core.skill_graph import build_skill_graph
+        from capwiki.semantic.overlay import build_semantic_overlay
+
+        skill_list = authorized
+        enrichment = self.config.enrichment
+        overlay = build_semantic_overlay(
+            skill_list,
+            overlay_path=self.paths.overlay_file,
+            cache_path=self.paths.overlay_cache_file,
+            enrich_provider=enrichment.provider,
+            remote_consent_granted=enrichment.remote_consent_granted,
+            endpoint=enrichment.endpoint,
+            model=enrichment.model,
+            api_key_env=enrichment.api_key_env,
+        )
+        graph = build_skill_graph(
+            skill_list,
+            overlay=overlay,
+            overlay_path=self.paths.overlay_file,
+            graph_path=self.paths.skill_graph_file,
+            report_path=self.paths.graph_report_file,
+        )
+
         return {
             "skills_indexed": len(discovered),
             "cards_written": cards_written,
@@ -368,6 +289,9 @@ class CapWikiEngine:
             "scan_complete": True,
             "source_errors": [],
             "vectors_updated": vectors_updated,
+            "overlay_skills": overlay["skills_count"],
+            "graph_nodes": graph["nodes_count"],
+            "graph_edges": graph["edges_count"],
             "provider": self.provider.name,
         }
 

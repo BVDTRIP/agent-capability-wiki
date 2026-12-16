@@ -100,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_doc = sub.add_parser("doctor", help="Run instance health and Obsidian link checks")
     p_doc.add_argument("--home", help="Override home directory")
+    p_doc.add_argument("--client", choices=["codex", "antigravity", "cursor", "opencode", "claude_code", "gemini_cli"], help="Verify the owned MCP integration over local stdio")
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON diagnostics (default)")
     p_requeue = sub.add_parser("requeue-batch", help="Recover an explicitly identified abandoned curation batch")
     p_requeue.add_argument("batch_id", help="Batch ID reported by doctor")
     p_requeue.add_argument("--apply", action="store_true", help="Apply only after confirming the old worker is stopped")
@@ -285,8 +287,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         engine = CapWikiEngine(paths)
         home = Path(args.home) if getattr(args, "home", None) else None
-        print(json.dumps(engine.doctor(home=home), indent=2))
-        return 0
+        report = engine.doctor(home=home)
+        if args.client:
+            from capwiki.integrations.verification import verify_integration
+            report["activation"] = verify_integration(
+                paths, runtime=args.client, home=home or Path.home()).to_dict()
+        print(json.dumps(report, indent=2))
+        return 0 if not args.client or report["activation"]["status"] == "mcp_verified" else 1
 
     if args.command == "lint":
         print(json.dumps(lint_vault(paths), indent=2))

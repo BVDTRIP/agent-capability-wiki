@@ -43,7 +43,7 @@ capwiki setup --plan --client codex --json
 capwiki setup --client codex --accept-detected-sources --apply --mode manual
 ```
 
-Setup currently configures manual discovery; it does not prove native hook activation. Review source paths, reload the client, approve its native hook trust when required, and verify its tool inventory.
+Setup currently configures manual discovery; it does not prove native hook activation. Review source paths, reload the client, approve its native hook trust when required, and verify its tool inventory. Use `capwiki doctor --client codex --json` to check the owned local MCP launch, tool list and bundled UI resource; this is not proof of native host activation.
 
 Alternatively, initialize a new instance and inspect its state:
 

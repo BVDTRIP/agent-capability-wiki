@@ -270,6 +270,24 @@ class IntegrationManager:
             )
         return res
 
+    def inspect_launch(self, runtime: str, *, home: Path, command: list[str], env: dict[str, str]) -> dict:
+        """Check owned config against the expected launch, without executing config commands."""
+        base_home = home.resolve()
+        adapter = get_adapter(runtime)
+        owned = self._read_ownership(self._ownership_path(runtime, base_home))
+        current = adapter.mcp_fingerprint(base_home)
+        if current is None and not owned:
+            return {"status": "not_configured"}
+        if not owned or current != owned.get("mcp"):
+            return {"status": "conflict", "reason": "ownership_unverified_or_changed"}
+        preview = self.install(runtime, home=base_home, command=command, env=env, dry_run=True)
+        expected = (hashlib.sha256(preview["block"].encode("utf-8")).hexdigest()
+                    if "block" in preview else _json_fingerprint(preview["entry"]))
+        if current != expected:
+            return {"status": "configured", "reason": "launch_requires_repair"}
+        return {"status": "configured", "reason": "owned_launch_matches",
+                "hook_configured": bool(owned.get("hook_group"))}
+
     def uninstall(self, runtime: str, *, home: Path | None = None, dry_run: bool = True) -> dict:
         base_home = (home or Path.home()).resolve()
         adapter = get_adapter(runtime)

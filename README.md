@@ -43,7 +43,7 @@ capwiki setup --plan --client codex --json
 capwiki setup --client codex --accept-detected-sources --apply --mode manual
 ```
 
-Setup currently configures manual discovery; it does not prove native hook activation. Review source paths, reload the client, approve its native hook trust when required, and verify its tool inventory. Use `capwiki doctor --client codex --json` to check the owned local MCP launch, tool list and bundled UI resource; this is not proof of native host activation.
+Setup defaults to manual discovery. Opt in to Assist for Codex or Antigravity using `capwiki setup --mode assist` or preview `capwiki integrate codex --mode assist` before applying with `--apply`. Other clients remain manual in setup. Assist injects short routing guidance for relevant technical tasks, not skill bodies; actual host dispatch and tool use require native verification. Return to manual with `capwiki integrate codex --mode manual --apply`. Neither mode changes native skill visibility. Review source paths, reload the client, approve its native hook trust when required, and verify its tool inventory. Use `capwiki doctor --client codex --json` to check the owned local MCP launch, tool list and bundled UI resource; this is not proof of native host activation.
 
 Alternatively, initialize a new instance and inspect its state:
 

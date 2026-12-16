@@ -11,7 +11,7 @@ from pathlib import Path
 
 from capwiki.adapters.registry import get_adapter
 from capwiki.adapters.runtimes import _atomic_write_bytes, _atomic_write_text, _backup_file, _json_fingerprint, _assert_unredirected, _read_json_object
-from capwiki.integrations.hooks import render_hook_script
+from capwiki.integrations.hooks import Mode, SUPPORTED_ASSIST, render_hook_script
 
 _BUNDLED_SKILL = Path(__file__).resolve().parents[1] / "assets" / "skills" / "capwiki-router" / "SKILL.md"
 _SKILL_MARKER = "<!-- capwiki-managed -->"
@@ -135,7 +135,7 @@ class IntegrationManager:
         if not path.exists():
             return {}
         data = _read_json_object(path)
-        allowed = {"schema", "mcp", "skill", "skill_dir_created", "hook_group", "hook_script"}
+        allowed = {"schema", "mcp", "skill", "skill_dir_created", "hook_group", "hook_script", "discovery_mode"}
         if not isinstance(data, dict) or data.get("schema") != 1 or set(data) - allowed or "mcp" not in data:
             raise ValueError("Invalid integration ownership manifest")
         for key in ("mcp", "skill", "hook_group", "hook_script"):
@@ -144,6 +144,8 @@ class IntegrationManager:
                 raise ValueError("Invalid integration ownership digest")
         if "skill_dir_created" in data and not isinstance(data["skill_dir_created"], bool):
             raise ValueError("Invalid skill directory ownership")
+        if data.get("discovery_mode", "manual") not in {"manual", "assist"}:
+            raise ValueError("Invalid discovery mode")
         if not data["mcp"] or bool(data.get("hook_group")) != bool(data.get("hook_script")):
             raise ValueError("Incomplete integration ownership manifest")
         return data
@@ -170,7 +172,7 @@ class IntegrationManager:
         content = _BUNDLED_SKILL.read_text(encoding="utf-8")
         return content if _SKILL_MARKER in content else content.rstrip() + f"\n\n{_SKILL_MARKER}\n"
 
-    def _plan_hook(self, runtime: str, home: Path, owned: dict, *, install: bool):
+    def _plan_hook(self, runtime: str, home: Path, owned: dict, *, install: bool, mode: Mode = "manual"):
         hooks_json, hook_script, event_name = self._hook_targets(runtime, home)
         _assert_unredirected(hooks_json, home)
         _assert_unredirected(hook_script, home)
@@ -199,7 +201,8 @@ class IntegrationManager:
                 data[_HOOK_ENTRY_NAME] = entry
             else:
                 hooks_map[event_name].append(entry)
-            content = render_hook_script(runtime)
+            content = (render_hook_script(runtime, mode=mode, instance=self.backups_dir.parent)
+                       if mode == "assist" else render_hook_script(runtime))
             fingerprints = {"hook_group": _json_fingerprint(entry),
                             "hook_script": hashlib.sha256(content.encode("utf-8")).hexdigest()}
         else:
@@ -210,6 +213,7 @@ class IntegrationManager:
         self, runtime: str, *, home: Path | None = None,
         command: list[str], env: dict[str, str], dry_run: bool = True,
         include_skill: bool = True, include_hook: bool = True,
+        mode: Mode | None = None,
     ) -> dict:
         base_home = (home or Path.home()).resolve()
         adapter = get_adapter(runtime)
@@ -217,6 +221,11 @@ class IntegrationManager:
         owned = self._read_ownership(manifest)
         self._check_owner("MCP entry", adapter.mcp_fingerprint(base_home), owned.get("mcp"))
         next_owned = {"schema": 1, **owned}
+        mode = mode if mode is not None else owned.get("discovery_mode", "manual")
+        if mode not in {"manual", "assist"}:
+            raise ValueError("Invalid discovery mode")
+        if mode == "assist" and (runtime not in SUPPORTED_ASSIST or not include_hook):
+            raise ValueError("Assist is unavailable for this runtime")
 
         skill_file = self._skill_target(runtime, base_home) if include_skill and _BUNDLED_SKILL.is_file() else None
         skill_content = None
@@ -227,9 +236,10 @@ class IntegrationManager:
             next_owned["skill_dir_created"] = owned.get("skill_dir_created", not skill_file.parent.exists())
 
         hook_info = self._hook_targets(runtime, base_home) if include_hook else None
-        hook_update = self._plan_hook(runtime, base_home, owned, install=True) if hook_info is not None else None
+        hook_update = self._plan_hook(runtime, base_home, owned, install=True, mode=mode) if hook_info is not None else None
         if hook_update is not None:
             next_owned.update(hook_update[4])
+            next_owned["discovery_mode"] = mode
         merged_env = {"ACW_CLIENT": runtime, **env}
         with _install_transaction() as write:
             res = adapter.install_mcp(base_home, command, merged_env, self.backups_dir,
@@ -243,7 +253,7 @@ class IntegrationManager:
                     write(skill_file, skill_content)
             if hook_update is not None:
                 if not dry_run:
-                    hook_update = self._plan_hook(runtime, base_home, owned, install=True)
+                    hook_update = self._plan_hook(runtime, base_home, owned, install=True, mode=mode)
                     next_owned.update(hook_update[4])
                 hooks_json, hook_script, hook_config, hook_content, _ = hook_update
                 res["hook_path"] = str(hook_script)
@@ -259,6 +269,7 @@ class IntegrationManager:
                 if self._read_ownership(manifest) != owned:
                     raise FileExistsError("Integration ownership changed during install")
                 write(manifest, json.dumps(next_owned, indent=2) + "\n")
+        res["discovery_mode"] = mode
         if dry_run:
             targets = [manifest, Path(res["config_path"])]
             if skill_file is not None:

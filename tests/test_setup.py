@@ -110,7 +110,7 @@ def test_setup_partial_is_reported(tmp_path, monkeypatch):
     assert paths.config_file.is_file()
 
 
-def test_setup_assist_not_claimed_before_implementation(tmp_path):
+def test_setup_cannot_change_mode_after_preview(tmp_path):
     home, paths = fixture(tmp_path)
     before = snapshot(tmp_path)
     result = apply_setup(plan_setup(paths, home=home, clients=("codex",)),

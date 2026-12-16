@@ -21,7 +21,8 @@ jobs:
         run: |
           npm view @vitejs/plugin-react@latest version peerDependencies engines --json
           npm install --package-lock-only --ignore-scripts --save-exact @astryxdesign/cli@0.7.23 @astryxdesign/core@0.7.23 @astryxdesign/theme-neutral@0.7.23
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript@7.0.2 vite@8.4.2 @vitejs/plugin-react@latest
+          npm uninstall --package-lock-only --ignore-scripts @vitejs/plugin-react
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript@7.0.2 vite@8.4.2 @vitejs/plugin-react@6.3.1
           npm ci
           npm test
           npm run build

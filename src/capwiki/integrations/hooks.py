@@ -85,7 +85,7 @@ def build_protocol(runtime: str, cwd: str = "", workspace_paths: list[str] | Non
                    *, scope: str = "task") -> str:
     # Accept legacy arguments but do not inject untrusted paths or raw prompt text.
     return (
-        "CapWiki discovery: before relevant work, call search_skills once with concise English "
+        f"CapWiki discovery ({runtime.upper()}): before relevant work, call search_skills once with concise English "
         "technical keywords (not the whole prompt), scope=" + scope + ", client=" + runtime + ". "
         "Include known stack in context, explicit skill names in requested and user exclusions in excluded. "
         "If relevant, use returned canonical IDs with read_skill and read_skill_resource on demand. "

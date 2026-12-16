@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme-assets/hero-light.svg">
+  <img src="docs/readme-assets/hero-light.svg" alt="CapWiki: a task and registry connect to discovery, skills and feedback." width="1200">
+</picture>
+
 # CapWiki
 
 **Find the right skill for the task. Give your AI agents a shared capability layer.**
@@ -28,6 +34,8 @@ CapWiki indexes authorized capability sources, builds a searchable knowledge lay
 | Guess which similarly named skill is available | Resolve explicit requests and canonical identities |
 | Load instructions before deciding whether they matter | Discover candidates first, read selected skills on demand |
 | Lose context about which skills were useful | Record revision-bound feedback for later retrieval |
+
+![Conceptual workflow: authorized sources, canonical inventory, discovery, agent skill reading and feedback](docs/readme-assets/workflow.svg)
 
 ## What it includes
 

@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_action.add_argument("--apply", action="store_true", help="Apply approved plan")
     p_setup.add_argument("--accept-detected-sources", action="store_true", help="Authorize listed sources and selected integrations")
     p_setup.add_argument("--expect-plan", help="Require the exact digest from a previous preview")
-    p_setup.add_argument("--mode", choices=["manual", "assist"], default="manual", help="Assist is reserved for a future release")
+    p_setup.add_argument("--mode", choices=["manual", "assist"], default="manual", help="Manual or opt-in assisted discovery (supported hooks only)")
     p_setup.add_argument("--json", action="store_true", dest="as_json")
 
     p_scan = sub.add_parser("scan", help="Scan authorized capability sources and update Wiki/index")
@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     p_int.add_argument("--apply", action="store_true", help="Apply changes (default is dry-run)")
     p_int.add_argument("--uninstall", action="store_true", help="Remove capwiki integration")
     p_int.add_argument("--home", help="Override home directory")
+    p_int.add_argument("--mode", choices=["manual", "assist"], help="Change discovery mode for an owned integration")
 
     p_ui = sub.add_parser("ui", help="Start localhost-only dashboard")
     p_ui.add_argument("--port", type=int, default=8765)
@@ -344,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
                 command=resolve_mcp_command(),
                 env={"CAPWIKI_INSTANCE": str(paths.root)},
                 dry_run=not args.apply,
+                mode=args.mode,
             )
         print(json.dumps(res, indent=2))
         return 1 if res.get("reason") in {"ownership_conflict", "ownership_unverified"} else 0

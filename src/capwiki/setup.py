@@ -12,6 +12,7 @@ from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig
 from capwiki.core.engine import CapWikiEngine
 from capwiki.integrations.manager import IntegrationManager, resolve_mcp_command
+from capwiki.integrations.hooks import Mode, SUPPORTED_ASSIST
 from capwiki.obsidian.vault import init_obsidian_vault
 
 
@@ -38,6 +39,7 @@ class SetupPlan:
     home: str
     detected_clients: tuple[str, ...]
     selected_clients: tuple[str, ...]
+    mode: Mode
     sources: tuple[dict, ...]
     exclusions: tuple[str, ...]
     integration_previews: dict
@@ -60,7 +62,9 @@ def _config_digest(paths: InstancePaths) -> str | None:
         return None
 
 
-def _build_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) -> tuple[SetupPlan, CapWikiConfig]:
+def _build_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...], mode: Mode = "manual") -> tuple[SetupPlan, CapWikiConfig]:
+    if mode not in {"manual", "assist"}:
+        raise ValueError("Invalid discovery mode")
     home = home.resolve()
     before = _config_digest(paths)
     cfg = initial_config(paths, home)
@@ -74,35 +78,36 @@ def _build_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) 
             continue
         try:
             preview = manager.install(runtime, home=home, command=resolve_mcp_command(),
-                                      env={"CAPWIKI_INSTANCE": str(paths.root)}, dry_run=True)
+                                      env={"CAPWIKI_INSTANCE": str(paths.root)}, dry_run=True,
+                                      mode=mode if runtime in SUPPORTED_ASSIST else "manual")
             previews[runtime] = {"status": "preview", **preview}
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             previews[runtime] = {"status": "conflict", "error_type": type(exc).__name__}
     if _config_digest(paths) != before:
         raise RuntimeError("Instance configuration changed during preview")
     data = dict(instance=str(paths.root), home=str(home), detected_clients=detected,
-                selected_clients=clients, sources=tuple(src.model_dump() for src in cfg.sources),
+                selected_clients=clients, mode=mode, sources=tuple(src.model_dump() for src in cfg.sources),
                 exclusions=tuple(cfg.exclusions), integration_previews=previews,
                 existing_config_digest=before)
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
     return SetupPlan(**data, plan_digest=digest), cfg
 
 
-def plan_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) -> SetupPlan:
-    plan, _ = _build_setup(paths, home=home, clients=clients)
+def plan_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...], mode: Mode = "manual") -> SetupPlan:
+    plan, _ = _build_setup(paths, home=home, clients=clients, mode=mode)
     return plan
 
 
 def apply_setup(plan: SetupPlan, *, approve_sources: bool,
-                mode: Literal["manual", "assist"] = "manual") -> SetupResult:
+                mode: Mode | None = None) -> SetupResult:
     if not approve_sources:
         return SetupResult("needs_input", {}, {}, ("Review and approve the source and integration preview.",))
-    if mode != "manual":
-        return SetupResult("needs_input", {}, {}, ("Assist is not implemented yet; select manual.",))
+    if mode is not None and mode != plan.mode:
+        return SetupResult("needs_input", {}, {}, ("Discovery mode changed; review a new plan.",))
     paths = InstancePaths.resolve(plan.instance)
     home = Path(plan.home)
     try:
-        current, cfg = _build_setup(paths, home=home, clients=plan.selected_clients)
+        current, cfg = _build_setup(paths, home=home, clients=plan.selected_clients, mode=plan.mode)
         if current.plan_digest != plan.plan_digest:
             return SetupResult("conflict", {}, {}, ("Configuration changed; review a new plan.",))
         if any(p["status"] != "preview" for p in current.integration_previews.values()):
@@ -121,11 +126,12 @@ def apply_setup(plan: SetupPlan, *, approve_sources: bool,
         try:
             command = resolve_mcp_command()
             env = {"CAPWIKI_INSTANCE": str(paths.root)}
-            preview = manager.install(runtime, home=home, command=command, env=env, dry_run=True)
+            effective_mode = current.mode if runtime in SUPPORTED_ASSIST else "manual"
+            preview = manager.install(runtime, home=home, command=command, env=env, dry_run=True, mode=effective_mode)
             if preview.get("preview_fingerprint") != current.integration_previews[runtime].get("preview_fingerprint"):
                 results[runtime] = {"status": "conflict"}
                 continue
-            result = manager.install(runtime, home=home, command=command, env=env, dry_run=False)
+            result = manager.install(runtime, home=home, command=command, env=env, dry_run=False, mode=effective_mode)
             results[runtime] = {"status": "configured" if result.get("applied") else "error", **result}
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             results[runtime] = {"status": "error", "error_type": type(exc).__name__}
@@ -152,7 +158,7 @@ def run_setup_cli(paths: InstancePaths, args) -> int:
         selected = input("Select agents (comma-separated), or press Enter for standalone setup: ").strip()
         clients = tuple(name.strip() for name in selected.split(",") if name.strip())
     try:
-        plan = plan_setup(paths, home=home, clients=clients)
+        plan = plan_setup(paths, home=home, clients=clients, mode=args.mode)
     except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "error", "error_type": type(exc).__name__}))
         return 1

@@ -1,0 +1,60 @@
+{
+  "command": "capwiki setup --plan --client codex --json",
+  "returncode": 0,
+  "duration_ms": 298.8,
+  "parsed": {
+    "instance": "~/capwiki-demo/instance",
+    "home": "~/capwiki-demo/home",
+    "detected_clients": [
+      "antigravity",
+      "codex",
+      "gemini_cli",
+      "cursor"
+    ],
+    "selected_clients": [
+      "codex"
+    ],
+    "mode": "manual",
+    "sources": [
+      {
+        "name": "antigravity_1",
+        "path": "~/capwiki-demo/home/.gemini/antigravity/skills",
+        "tier": "hot",
+        "client": "antigravity",
+        "enabled": true
+      },
+      {
+        "name": "codex_skills",
+        "path": "~/capwiki-demo/home/.codex/skills",
+        "tier": "hot",
+        "client": "codex",
+        "enabled": true
+      },
+      {
+        "name": "gemini_cli_0",
+        "path": "~/capwiki-demo/home/.gemini/skills",
+        "tier": "hot",
+        "client": "gemini_cli",
+        "enabled": true
+      }
+    ],
+    "exclusions": [],
+    "integration_previews": {
+      "codex": {
+        "status": "preview",
+        "runtime": "codex",
+        "config_path": "~/capwiki-demo/home/.codex/config.toml",
+        "dry_run": true,
+        "applied": false,
+        "block": "# >>> capwiki managed >>>\r\n[mcp_servers.capwiki]\r\ncommand = \"python\"\r\nargs = [\"-m\", \"capwiki.mcp.server\"]\r\n[mcp_servers.capwiki.env]\r\nACW_CLIENT = \"codex\"\r\nCAPWIKI_INSTANCE = \"~/capwiki-demo/instance\"\r\n# <<< capwiki managed <<<\r\n",
+        "skill_path": "~/capwiki-demo/home/.codex/skills/capwiki-router/SKILL.md",
+        "hook_path": "~/capwiki-demo/home/.codex/hooks/capwiki-router-hook.py",
+        "hooks_config": "~/capwiki-demo/home/.codex/hooks.json",
+        "discovery_mode": "manual",
+        "preview_fingerprint": "e5b44f3309c0ec9ef558c355304108b6a82f90c69fc3b0fae4c8c40a4f876a50"
+      }
+    },
+    "existing_config_digest": "b9cc87956aab387836b77695e1e5f9a42a89befe8b29788a5f43a40fc33cce73",
+    "plan_digest": "eb06ece0b0bada3e3be9f1d93d44a56dce41dc956c46305b80275e49a0edd325"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "runtime": "codex",
+  "mode": "assist",
+  "experimental": true,
+  "cases": {
+    "technical": {
+      "prompt": "Audit keyboard navigation, ARIA roles, and focus traps in our React modal component",
+      "activated": true,
+      "reason": "technical_task",
+      "scope": "task",
+      "hook_output": {
+        "hookSpecificOutput": {
+          "hookEventName": "UserPromptSubmit",
+          "additionalContext": "CapWiki discovery (CODEX): before relevant work, call search_skills once with concise English technical keywords (not the whole prompt), scope=task, client=codex. Include known stack in context, explicit skill names in requested and user exclusions in excluded. If relevant, use returned canonical IDs with read_skill and read_skill_resource on demand. No match is valid; never invent or force a skill. Respect host policy and user instructions. Record feedback only after actual use; reading is not usage. For delegated subtasks, use their own task scope. If MCP is unavailable, use capwiki search --json with the same keywords, client, scope, context, --requested and --excluded. Do not retry repeatedly."
+        }
+      }
+    },
+    "small_talk": {
+      "prompt": "hello",
+      "activated": false,
+      "reason": "conversation",
+      "scope": "task",
+      "hook_output": null
+    },
+    "opt_out": {
+      "prompt": "Refactor the auth middleware without skills",
+      "activated": false,
+      "reason": "user_opt_out",
+      "scope": "task",
+      "hook_output": null
+    }
+  }
+}

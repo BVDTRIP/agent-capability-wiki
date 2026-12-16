@@ -1,0 +1,62 @@
+{
+  "command": "capwiki search \"accessibility aria keyboard contrast\" --context \"React TypeScript\" --client codex",
+  "returncode": 0,
+  "duration_ms": 2010.1,
+  "parsed": {
+    "query": "accessibility aria keyboard contrast",
+    "client": "codex",
+    "scope": "task",
+    "retrieval_mode": "hybrid",
+    "provider": "local_hash",
+    "semantic_status": "used",
+    "abstained": false,
+    "memory_applied": false,
+    "items": [
+      {
+        "canonical_id": "skill::a11y-aria-audit",
+        "name": "a11y-aria-audit",
+        "description": "Audit keyboard navigation, ARIA roles, focus traps, and WCAG 2.2 AA color contrast in React and web UIs.",
+        "sha256": "ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.065574,
+        "memory_boost": 0.0,
+        "reason": "Dominio: ui-design · match su scopo/when_to_use",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": "ui-design"
+      },
+      {
+        "canonical_id": "skill::react-focus-management",
+        "name": "react-focus-management",
+        "description": "Implement accessible modal focus traps, roving tabindex, and focus restoration in React.",
+        "sha256": "cd0891c372fcad0302186c91aded7a02ff4e58e04b95c6237c7b3242db55e312",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.060036,
+        "memory_boost": 0.0,
+        "reason": "Dominio: ui-design · concetti (accessibility, aria, react)",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": "ui-design"
+      },
+      {
+        "canonical_id": "skill::playwright-axe-testing",
+        "name": "playwright-axe-testing",
+        "description": "Run headless Playwright browser tests with axe-core accessibility assertions and trace capture.",
+        "sha256": "46737cfd4cd345999ed84445530e923f9f6d7f833b824bcafabd15c9b9f93b31",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.044861,
+        "memory_boost": 0.0,
+        "reason": "Dominio: ui-design · concetti (accessibility)",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": "ui-design"
+      }
+    ],
+    "requested": [],
+    "excluded": [],
+    "diagnostics": []
+  }
+}

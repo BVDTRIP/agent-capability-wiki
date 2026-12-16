@@ -1,0 +1,62 @@
+{
+  "tool": "search_skills",
+  "arguments": {
+    "query": "accessibility aria keyboard contrast",
+    "context": "React TypeScript",
+    "scope": "task",
+    "client": "codex"
+  },
+  "result": {
+    "_meta": null,
+    "content": [
+      {
+        "type": "text",
+        "text": "**Skill Discovery · Trovata · 1105 ms**\n- **`a11y-aria-audit`** (`skill::a11y-aria-audit` · CORE)\n  - Audit keyboard navigation, ARIA roles, focus traps, and WCAG 2.2 AA color contrast in React and web UIs.\n  - Path: `~/capwiki-demo/home/.codex/skills/a11y-aria-audit/SKILL.md`\n- **`react-focus-management`** (`skill::react-focus-management` · CORE)\n  - Implement accessible modal focus traps, roving tabindex, and focus restoration in React.\n  - Path: `~/capwiki-demo/home/.codex/skills/react-focus-management/SKILL.md`\n- **`playwright-axe-testing`** (`skill::playwright-axe-testing` · CORE)\n  - Run headless Playwright browser tests with axe-core accessibility assertions and trace capture.\n  - Path: `~/capwiki-demo/home/.codex/skills/playwright-axe-testing/SKILL.md`\n_Usa `read_skill(identifier)` per caricare._",
+        "annotations": null,
+        "_meta": null
+      }
+    ],
+    "structuredContent": {
+      "run": {
+        "id": "run-1797460637391",
+        "query": "accessibility aria keyboard contrast",
+        "state": "found",
+        "backend": "capability-wiki",
+        "retrievalMode": "hybrid",
+        "semanticStatus": "used",
+        "latencyMs": 1104.58,
+        "items": [
+          {
+            "name": "a11y-aria-audit",
+            "provenance": "CORE",
+            "state": "candidate",
+            "reason": "Dominio: ui-design · match su scopo/when_to_use",
+            "matchedDomain": "ui-design",
+            "canonicalId": "skill::a11y-aria-audit",
+            "contentSha256": "ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91"
+          },
+          {
+            "name": "react-focus-management",
+            "provenance": "CORE",
+            "state": "candidate",
+            "reason": "Dominio: ui-design · concetti (accessibility, aria, react)",
+            "matchedDomain": "ui-design",
+            "canonicalId": "skill::react-focus-management",
+            "contentSha256": "cd0891c372fcad0302186c91aded7a02ff4e58e04b95c6237c7b3242db55e312"
+          },
+          {
+            "name": "playwright-axe-testing",
+            "provenance": "CORE",
+            "state": "candidate",
+            "reason": "Dominio: ui-design · concetti (accessibility)",
+            "matchedDomain": "ui-design",
+            "canonicalId": "skill::playwright-axe-testing",
+            "contentSha256": "46737cfd4cd345999ed84445530e923f9f6d7f833b824bcafabd15c9b9f93b31"
+          }
+        ]
+      }
+    },
+    "isError": false,
+    "resultType": "complete"
+  }
+}

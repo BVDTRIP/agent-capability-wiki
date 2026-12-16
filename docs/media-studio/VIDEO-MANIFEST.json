@@ -1,0 +1,1000 @@
+{
+  "teaser-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 405,
+    "fps": 30,
+    "duration_seconds": 13.5,
+    "lufs": -13.7,
+    "true_peak_dbfs": -1.1,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 13.50 s matches --expect 13.50 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 2.70 s = 20 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 3,
+    "timeline_final_share": 0.2,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "teaser-16x9.mp4",
+        "bytes": 1306312,
+        "sha256": "b00a2708ab246d972539bccb19ba5cda889f5e9047a8a10550969d8468f9e1eb"
+      },
+      "raw": {
+        "filename": "teaser-16x9.mp4",
+        "bytes": 4056281,
+        "sha256": "c2454914457376946b6d81e46b67dd7cffcc10a9a11665f6d5bc58997f07a303"
+      }
+    }
+  },
+  "teaser-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 405,
+    "fps": 30,
+    "duration_seconds": 13.5,
+    "lufs": -13.7,
+    "true_peak_dbfs": -1.1,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 13.50 s matches --expect 13.50 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 2.70 s = 20 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.2,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "teaser-9x16.mp4",
+        "bytes": 1158031,
+        "sha256": "42c6aebe9effa2abc506a20660680a58cff7c938b222aed45caa9b3138d4f4c4"
+      },
+      "raw": {
+        "filename": "teaser-9x16.mp4",
+        "bytes": 3830553,
+        "sha256": "9883b9bc18b80a195b606f542bc873e80b528d15edad44ad67a429b18ca0b1fd"
+      }
+    }
+  },
+  "showcase-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 1620,
+    "fps": 30,
+    "duration_seconds": 54.0,
+    "lufs": -14.1,
+    "true_peak_dbfs": -1.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 54.02 s matches --expect 54.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 3.52 s = 7 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 3,
+    "timeline_final_share": 0.0648,
+    "intentional_silence_intervals": [
+      [
+        6.24,
+        6.5
+      ]
+    ],
+    "files": {
+      "web": {
+        "filename": "showcase-16x9.mp4",
+        "bytes": 4847303,
+        "sha256": "cc4bf7ae3afb38593de3bc52665054b66299dfb03a0a996bea13a1453dc2cf14"
+      },
+      "raw": {
+        "filename": "showcase-16x9.mp4",
+        "bytes": 22508329,
+        "sha256": "55a8083fca3109f40072ec941ee31a9f7c3848c3ddb6547f2d88709a280afffa"
+      },
+      "hq": {
+        "filename": "showcase-16x9.mp4",
+        "bytes": 22508329,
+        "sha256": "55a8083fca3109f40072ec941ee31a9f7c3848c3ddb6547f2d88709a280afffa"
+      }
+    }
+  },
+  "showcase-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 1620,
+    "fps": 30,
+    "duration_seconds": 54.0,
+    "lufs": -14.1,
+    "true_peak_dbfs": -1.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 54.02 s matches --expect 54.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 3.52 s = 7 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 3,
+    "timeline_final_share": 0.0648,
+    "intentional_silence_intervals": [
+      [
+        6.24,
+        6.5
+      ]
+    ],
+    "files": {
+      "web": {
+        "filename": "showcase-9x16.mp4",
+        "bytes": 4546823,
+        "sha256": "c440c94c44733eaae1885b8099b840ae49cbdc542ee39d3e6b90d7410481ddfa"
+      },
+      "raw": {
+        "filename": "showcase-9x16.mp4",
+        "bytes": 19498572,
+        "sha256": "2504bdaca95a4ee0a977ef3451b8ece2f3cc636faa4d195fc5fe11b71c60c554"
+      },
+      "hq": {
+        "filename": "showcase-9x16.mp4",
+        "bytes": 19498572,
+        "sha256": "2504bdaca95a4ee0a977ef3451b8ece2f3cc636faa4d195fc5fe11b71c60c554"
+      }
+    }
+  },
+  "showcase-4x5": {
+    "width": 1080,
+    "height": 1350,
+    "frames": 1620,
+    "fps": 30,
+    "duration_seconds": 54.0,
+    "lufs": -14.1,
+    "true_peak_dbfs": -1.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 54.02 s matches --expect 54.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 3.52 s = 7 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 3,
+    "timeline_final_share": 0.0648,
+    "intentional_silence_intervals": [
+      [
+        6.24,
+        6.5
+      ]
+    ],
+    "files": {
+      "web": {
+        "filename": "showcase-4x5.mp4",
+        "bytes": 4456624,
+        "sha256": "501627538f478a96f4a672dc5b69b5f9a3d3cd7fd84c39d5c380de162942acc6"
+      },
+      "raw": {
+        "filename": "showcase-4x5.mp4",
+        "bytes": 12774866,
+        "sha256": "4ab119730743c3bdc6be7b64a79cd1ea08f59679a3fdb1c99019ab8f50e7aee5"
+      }
+    }
+  },
+  "showcase-1x1": {
+    "width": 1080,
+    "height": 1080,
+    "frames": 1620,
+    "fps": 30,
+    "duration_seconds": 54.0,
+    "lufs": -14.1,
+    "true_peak_dbfs": -1.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 54.02 s matches --expect 54.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); final shot 3.52 s = 7 % of the film (<= 25 %)"
+      }
+    ],
+    "detector_qa_exit": 3,
+    "timeline_final_share": 0.0648,
+    "intentional_silence_intervals": [
+      [
+        6.24,
+        6.5
+      ]
+    ],
+    "files": {
+      "web": {
+        "filename": "showcase-1x1.mp4",
+        "bytes": 4332856,
+        "sha256": "8a69aa18fd56fa8328d0867a8bab5546589ed354b8dc37c61937650931f24f02"
+      },
+      "raw": {
+        "filename": "showcase-1x1.mp4",
+        "bytes": 11848735,
+        "sha256": "25bef205e0f530847b31d1032ef11759c7e910940a6d7dd6e8c50a7bb27d3991"
+      }
+    }
+  },
+  "01-quick-start-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 720,
+    "fps": 30,
+    "duration_seconds": 24.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.6,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 24.00 s matches --expect 24.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1458,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "01-quick-start-16x9.mp4",
+        "bytes": 1527618,
+        "sha256": "44b122a371e42a820b50c04255357ca253a4e11049112e00484aaf22e9b22520"
+      },
+      "raw": {
+        "filename": "01-quick-start-16x9.mp4",
+        "bytes": 3679813,
+        "sha256": "f32a556f8749f6d65adcdfb7386413528575bc7454239bbd6eeb266c8e28d100"
+      }
+    }
+  },
+  "01-quick-start-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 720,
+    "fps": 30,
+    "duration_seconds": 24.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.6,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 24.00 s matches --expect 24.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1458,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "01-quick-start-9x16.mp4",
+        "bytes": 1331836,
+        "sha256": "955bbf94e31f0683e55750d96690f182c6263b54510dd4c9fa6960f8b502c8e4"
+      },
+      "raw": {
+        "filename": "01-quick-start-9x16.mp4",
+        "bytes": 3332087,
+        "sha256": "efb07e922cd5d511137ef88be9e773062aee81fafb1b1e1cc3b7577f7e84a027"
+      }
+    }
+  },
+  "02-skill-discovery-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "02-skill-discovery-16x9.mp4",
+        "bytes": 1408415,
+        "sha256": "7181f6de6bda7b3a97df67ec3d1024a8746e23764b158b3904a790eb19e1ecc3"
+      },
+      "raw": {
+        "filename": "02-skill-discovery-16x9.mp4",
+        "bytes": 3818694,
+        "sha256": "bb97b88b3480387c9b4b7e97dc7f5d09c22ab695c03118555c07704960d4a835"
+      }
+    }
+  },
+  "02-skill-discovery-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "02-skill-discovery-9x16.mp4",
+        "bytes": 1296600,
+        "sha256": "d77b365f778b7e3d2f093cc65665bd5c17ff46f7c35b221b31a1ebcf3812fbdc"
+      },
+      "raw": {
+        "filename": "02-skill-discovery-9x16.mp4",
+        "bytes": 3647970,
+        "sha256": "59cf6bbd4908995f8452af757f7b1b07f3680d0eca4c425d5fbfd2f683d1c494"
+      }
+    }
+  },
+  "03-agent-integration-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 780,
+    "fps": 30,
+    "duration_seconds": 26.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.5,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 26.00 s matches --expect 26.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1346,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "03-agent-integration-16x9.mp4",
+        "bytes": 1895172,
+        "sha256": "db731e5e065763c083e080dade9d8851cb402cb62fc0d27de8716ca6a7468518"
+      },
+      "raw": {
+        "filename": "03-agent-integration-16x9.mp4",
+        "bytes": 5530346,
+        "sha256": "7b01dafba7034c0095af8d48344e58642172a220da49c0d0bbc2eb5fd96888b8"
+      }
+    }
+  },
+  "03-agent-integration-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 780,
+    "fps": 30,
+    "duration_seconds": 26.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.5,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 26.00 s matches --expect 26.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1346,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "03-agent-integration-9x16.mp4",
+        "bytes": 1708024,
+        "sha256": "8b511ed15f739a614867cc273aeb5107c5c5550af639e5c994690d84951de96e"
+      },
+      "raw": {
+        "filename": "03-agent-integration-9x16.mp4",
+        "bytes": 4911295,
+        "sha256": "9f1335d609c29e4f18b8c0aa682d375adf32d826755887c399f079ea058bbb8d"
+      }
+    }
+  },
+  "04-graph-navigation-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 540,
+    "fps": 30,
+    "duration_seconds": 18.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.7,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 18.00 s matches --expect 18.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1944,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "04-graph-navigation-16x9.mp4",
+        "bytes": 1306313,
+        "sha256": "f45071dd1685ec046447dbe4ba2b3683bc355e703c97da1fa06f67a2b809f420"
+      },
+      "raw": {
+        "filename": "04-graph-navigation-16x9.mp4",
+        "bytes": 3189273,
+        "sha256": "a65796d00888daef6e5eabefe79d14dcc13b4f5a63af9b21aed36d54856e2800"
+      }
+    }
+  },
+  "04-graph-navigation-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 540,
+    "fps": 30,
+    "duration_seconds": 18.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.7,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 18.00 s matches --expect 18.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1944,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "04-graph-navigation-9x16.mp4",
+        "bytes": 1192327,
+        "sha256": "f4d06cb8f97795ac5f3dc4b81273bacb90622a2bfa7a8f58e9d6b9f217f26eff"
+      },
+      "raw": {
+        "filename": "04-graph-navigation-9x16.mp4",
+        "bytes": 2880911,
+        "sha256": "711b0123b0d4ddbee814da541e182719edbb224fd87c1ca2d60b3bcc45958210"
+      }
+    }
+  },
+  "05-capability-wiki-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "05-capability-wiki-16x9.mp4",
+        "bytes": 1310199,
+        "sha256": "2bb4fc7a8a2d90067ce5fda414c89fcb04e5efdf0c98a1ac94a121e2bf857cf3"
+      },
+      "raw": {
+        "filename": "05-capability-wiki-16x9.mp4",
+        "bytes": 3112477,
+        "sha256": "986e4179daf97e1de35db9e63cbef612a2acead21f1c75ca509db43ece11a394"
+      }
+    }
+  },
+  "05-capability-wiki-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "05-capability-wiki-9x16.mp4",
+        "bytes": 1134343,
+        "sha256": "d2e87e75d84bad52761f8540e5579706d74ce36779fead5a63cdc9824247c86f"
+      },
+      "raw": {
+        "filename": "05-capability-wiki-9x16.mp4",
+        "bytes": 2856157,
+        "sha256": "2074e7f2018a11a257bca04ee4061ef1618e0a90b210fe63f6989fd06cd87591"
+      }
+    }
+  },
+  "06-skill-memory-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "06-skill-memory-16x9.mp4",
+        "bytes": 1342507,
+        "sha256": "0e925be2cec1c203a06a2470d2ef22dcae3afbcfc51bd8a0e9f3ef446179dd42"
+      },
+      "raw": {
+        "filename": "06-skill-memory-16x9.mp4",
+        "bytes": 3254159,
+        "sha256": "d0c9b8d9d79561bb25f39ff2a794cd1bf30fad6825903fe62678dd444d4eed59"
+      }
+    }
+  },
+  "06-skill-memory-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "06-skill-memory-9x16.mp4",
+        "bytes": 1142237,
+        "sha256": "e5f1f1b911260308e84d266c98f0f3aef345f9a3e683f4bea4d70847049abbeb"
+      },
+      "raw": {
+        "filename": "06-skill-memory-9x16.mp4",
+        "bytes": 2871948,
+        "sha256": "d784a0504b067a59c144446857cf7b7e8770d9d9586c8014699bf50096115cd9"
+      }
+    }
+  },
+  "07-discovery-assist-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 660,
+    "fps": 30,
+    "duration_seconds": 22.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -2.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 22.02 s matches --expect 22.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1591,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "07-discovery-assist-16x9.mp4",
+        "bytes": 1534300,
+        "sha256": "f6c03f1416a73a30f153c0e1cbf5bd522c13d5adf36accb04f93620c8b5cbbdc"
+      },
+      "raw": {
+        "filename": "07-discovery-assist-16x9.mp4",
+        "bytes": 3849777,
+        "sha256": "70c9b4877a9e598bf13b8c27e29af9124f5b2142fe6f11cd9e03b42a69ea0f66"
+      }
+    }
+  },
+  "07-discovery-assist-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 660,
+    "fps": 30,
+    "duration_seconds": 22.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -2.0,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 22.02 s matches --expect 22.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.1591,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "07-discovery-assist-9x16.mp4",
+        "bytes": 1323698,
+        "sha256": "a766eb9e91718173254948b9f79ef7666ba7c1710f50bf2f7369ca8d07c67cfc"
+      },
+      "raw": {
+        "filename": "07-discovery-assist-9x16.mp4",
+        "bytes": 3559167,
+        "sha256": "e2e0984347be932801bb60e40c74d591d6c92afdbe8fe678fc41fda2ba0902b8"
+      }
+    }
+  },
+  "08-dashboard-16x9": {
+    "width": 1920,
+    "height": 1080,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "08-dashboard-16x9.mp4",
+        "bytes": 1483209,
+        "sha256": "afc301ae8a69a35eaed31bda1078d35ad0007f8f581c69bd7cad6c4443c231bd"
+      },
+      "raw": {
+        "filename": "08-dashboard-16x9.mp4",
+        "bytes": 3639860,
+        "sha256": "8374e4ec7c36495c8c17ba5c081d41836ef6e10746616d5e0788af41e41fe864"
+      }
+    }
+  },
+  "08-dashboard-9x16": {
+    "width": 1080,
+    "height": 1920,
+    "frames": 600,
+    "fps": 30,
+    "duration_seconds": 20.0,
+    "lufs": -13.9,
+    "true_peak_dbfs": -1.3,
+    "gates": [
+      {
+        "id": "G0",
+        "name": "render exists",
+        "status": "PASS",
+        "detail": "duration 20.01 s matches --expect 20.00 s; audio stream present"
+      },
+      {
+        "id": "G2",
+        "name": "no empty frame",
+        "status": "PASS",
+        "detail": "no run of > 3 flat frames"
+      },
+      {
+        "id": "G3",
+        "name": "end card hold, CTA share",
+        "status": "PASS",
+        "detail": "end hold 1.10 s (0.6-1.4); no cuts: final-shot share not computed"
+      }
+    ],
+    "detector_qa_exit": 0,
+    "timeline_final_share": 0.175,
+    "intentional_silence_intervals": [],
+    "files": {
+      "web": {
+        "filename": "08-dashboard-9x16.mp4",
+        "bytes": 1362097,
+        "sha256": "1273ee990c5c764911ef1364511e41f29a3d0556d1266fb95ebf296b7efd7293"
+      },
+      "raw": {
+        "filename": "08-dashboard-9x16.mp4",
+        "bytes": 3305610,
+        "sha256": "836ffcab1c277a70ab18f5ccd1db92fc18b17cfa0808c0f49f9d27dc9ee622ad"
+      }
+    }
+  }
+}

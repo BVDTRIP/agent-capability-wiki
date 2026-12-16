@@ -117,3 +117,18 @@ def test_setup_assist_not_claimed_before_implementation(tmp_path):
                          approve_sources=True, mode="assist")
     assert result.status == "needs_input"
     assert snapshot(tmp_path) == before
+
+
+def test_claude_detected_with_home_level_config(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    paths = InstancePaths.resolve(tmp_path / "instance")
+    (home / ".claude.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    assert plan_setup(paths, home=home, clients=()).detected_clients == ("claude_code",)
+
+
+def test_missing_interpreter_reports_repair(monkeypatch):
+    import pytest
+    monkeypatch.setattr(sys, "executable", None)
+    with pytest.raises(FileNotFoundError, match="reinstall"):
+        resolve_mcp_command()

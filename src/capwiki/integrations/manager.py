@@ -73,8 +73,10 @@ def _install_transaction():
 
 def resolve_mcp_command() -> list[str]:
     """Use the installed interpreter, preserving venv symlinks and paths with spaces."""
+    if not sys.executable:
+        raise FileNotFoundError("CapWiki interpreter is missing; reinstall the tool")
     executable = Path(os.path.abspath(sys.executable))
-    if not sys.executable or not executable.is_file():
+    if not executable.is_file():
         raise FileNotFoundError("CapWiki interpreter is missing; reinstall the tool")
     return [str(executable), "-m", "capwiki.mcp.server"]
 

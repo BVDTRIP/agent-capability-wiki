@@ -29,7 +29,23 @@ Local-first skill discovery, structured routing, an Obsidian-compatible knowledg
 uv tool install git+https://github.com/BVDTRIP/agent-capability-wiki.git
 ```
 
-Initialize a new instance and inspect its state:
+Preview setup and select a detected agent. No configuration is written by the preview.
+
+```bash
+capwiki setup --plan
+capwiki setup
+```
+
+For non-interactive use, review the plan with the intended client first:
+
+```bash
+capwiki setup --plan --client codex --json
+capwiki setup --client codex --accept-detected-sources --apply --mode manual
+```
+
+Setup currently configures manual discovery; it does not prove native hook activation. Review source paths, reload the client, approve its native hook trust when required, and verify its tool inventory. Use `capwiki doctor --client codex --json` to check the owned local MCP launch, tool list and bundled UI resource; this is not proof of native host activation.
+
+Alternatively, initialize a new instance and inspect its state:
 
 ```bash
 capwiki init --yes

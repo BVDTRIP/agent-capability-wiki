@@ -71,6 +71,16 @@ def _install_transaction():
         raise
 
 
+def resolve_mcp_command() -> list[str]:
+    """Use the installed interpreter, preserving venv symlinks and paths with spaces."""
+    if not sys.executable:
+        raise FileNotFoundError("CapWiki interpreter is missing; reinstall the tool")
+    executable = Path(os.path.abspath(sys.executable))
+    if not executable.is_file():
+        raise FileNotFoundError("CapWiki interpreter is missing; reinstall the tool")
+    return [str(executable), "-m", "capwiki.mcp.server"]
+
+
 class IntegrationManager:
     """Safe, backup-first installer and uninstaller for runtime MCP/skill/hook integrations."""
 
@@ -249,7 +259,34 @@ class IntegrationManager:
                 if self._read_ownership(manifest) != owned:
                     raise FileExistsError("Integration ownership changed during install")
                 write(manifest, json.dumps(next_owned, indent=2) + "\n")
+        if dry_run:
+            targets = [manifest, Path(res["config_path"])]
+            if skill_file is not None:
+                targets.append(skill_file)
+            if hook_update is not None:
+                targets.extend(hook_update[:2])
+            res["preview_fingerprint"] = _json_fingerprint(
+                [(str(path), self._file_fingerprint(path)) for path in targets]
+            )
         return res
+
+    def inspect_launch(self, runtime: str, *, home: Path, command: list[str], env: dict[str, str]) -> dict:
+        """Check owned config against the expected launch, without executing config commands."""
+        base_home = home.resolve()
+        adapter = get_adapter(runtime)
+        owned = self._read_ownership(self._ownership_path(runtime, base_home))
+        current = adapter.mcp_fingerprint(base_home)
+        if current is None and not owned:
+            return {"status": "not_configured"}
+        if not owned or current != owned.get("mcp"):
+            return {"status": "conflict", "reason": "ownership_unverified_or_changed"}
+        preview = self.install(runtime, home=base_home, command=command, env=env, dry_run=True)
+        expected = (hashlib.sha256(preview["block"].encode("utf-8")).hexdigest()
+                    if "block" in preview else _json_fingerprint(preview["entry"]))
+        if current != expected:
+            return {"status": "configured", "reason": "launch_requires_repair"}
+        return {"status": "configured", "reason": "owned_launch_matches",
+                "hook_configured": bool(owned.get("hook_group"))}
 
     def uninstall(self, runtime: str, *, home: Path | None = None, dry_run: bool = True) -> dict:
         base_home = (home or Path.home()).resolve()

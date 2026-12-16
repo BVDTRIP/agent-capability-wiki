@@ -106,7 +106,9 @@ class _JsonMcpAdapter(RuntimeAdapter):
     def detect(self, home: Path) -> DetectedRuntime | None:
         cfg = self._config_path(home)
         skills = [home / rel for rel in self.skills_rels if (home / rel).is_dir()]
-        if not cfg.is_file() and not skills and not cfg.parent.is_dir():
+        # A home-level config (Claude) has no dedicated parent directory.
+        has_config_directory = cfg.parent != home and cfg.parent.is_dir()
+        if not cfg.is_file() and not skills and not has_config_directory:
             return None
         mcp_configured = False
         if cfg.is_file():

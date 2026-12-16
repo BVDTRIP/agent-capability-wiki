@@ -11,13 +11,11 @@ from tempfile import TemporaryDirectory
 
 from capwiki.adapters import detect_all_runtimes
 from capwiki.config.paths import InstancePaths
-from capwiki.config.settings import CapWikiConfig
 from capwiki.core.engine import CapWikiEngine
-from capwiki.integrations.manager import IntegrationManager
+from capwiki.integrations.manager import IntegrationManager, resolve_mcp_command
 from capwiki.memory.store import SkillMemoryStore
 from capwiki.obsidian.backup import create_backup, restore_backup, verify_backup
 from capwiki.obsidian.lint import lint_vault
-from capwiki.obsidian.vault import init_obsidian_vault
 from capwiki.semantic.providers import FastEmbedProvider, LexicalOnlyProvider, LocalHashEmbedProvider, OllamaProvider
 from capwiki.ui_server.app import serve_ui
 
@@ -32,6 +30,17 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("init", help="Initialize a CapWiki instance and Obsidian vault")
     p_init.add_argument("--yes", action="store_true", help="Non-interactive mode")
     p_init.add_argument("--home", help="Override home directory for runtime detection")
+
+    p_setup = sub.add_parser("setup", help="Preview and authorize first-run configuration")
+    p_setup.add_argument("--home", help="Override home directory")
+    p_setup.add_argument("--client", action="append", choices=["codex", "antigravity", "cursor", "opencode", "claude_code", "gemini_cli"])
+    setup_action = p_setup.add_mutually_exclusive_group()
+    setup_action.add_argument("--plan", action="store_true", help="Preview without changes")
+    setup_action.add_argument("--apply", action="store_true", help="Apply approved plan")
+    p_setup.add_argument("--accept-detected-sources", action="store_true", help="Authorize listed sources and selected integrations")
+    p_setup.add_argument("--expect-plan", help="Require the exact digest from a previous preview")
+    p_setup.add_argument("--mode", choices=["manual", "assist"], default="manual", help="Assist is reserved for a future release")
+    p_setup.add_argument("--json", action="store_true", dest="as_json")
 
     p_scan = sub.add_parser("scan", help="Scan authorized capability sources and update Wiki/index")
     p_scan.add_argument("--home", help="Override home directory for source discovery")
@@ -121,22 +130,17 @@ def main(argv: list[str] | None = None) -> int:
         print(paths.root)
         return 0
 
-    if args.command == "init":
-        from capwiki.adapters.registry import ALL_ADAPTERS
+    if args.command == "setup":
+        from capwiki.setup import run_setup_cli
+        return run_setup_cli(paths, args)
 
-        paths.ensure_dirs()
-        init_obsidian_vault(paths)
+    if args.command == "init":
+        from capwiki.setup import initial_config, initialize_instance
+
         home = Path(args.home) if args.home else Path.home()
         runtimes = detect_all_runtimes(home)
-        cfg = CapWikiConfig.load(paths.config_file)
-        if not paths.config_file.exists():
-            discovered_sources = []
-            for adapter in ALL_ADAPTERS:
-                discovered_sources.extend(adapter.discover_sources(home))
-            cfg.sources = discovered_sources
-            cfg.semantic.provider = "local_hash"
-        cfg.save(paths.config_file)
-        sync_summary = CapWikiEngine(paths, config=cfg).scan_and_sync(home=home)
+        cfg = initial_config(paths, home)
+        sync_summary = initialize_instance(paths, home, cfg)
         if not sync_summary["scan_complete"]:
             print(json.dumps(sync_summary, indent=2))
             return 1
@@ -330,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
             res = mgr.install(
                 args.runtime,
                 home=home,
-                command=["capwiki-mcp"],
+                command=resolve_mcp_command(),
                 env={"CAPWIKI_INSTANCE": str(paths.root)},
                 dry_run=not args.apply,
             )

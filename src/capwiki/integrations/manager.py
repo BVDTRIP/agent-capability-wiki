@@ -71,6 +71,14 @@ def _install_transaction():
         raise
 
 
+def resolve_mcp_command() -> list[str]:
+    """Use the installed interpreter, preserving venv symlinks and paths with spaces."""
+    executable = Path(os.path.abspath(sys.executable))
+    if not sys.executable or not executable.is_file():
+        raise FileNotFoundError("CapWiki interpreter is missing; reinstall the tool")
+    return [str(executable), "-m", "capwiki.mcp.server"]
+
+
 class IntegrationManager:
     """Safe, backup-first installer and uninstaller for runtime MCP/skill/hook integrations."""
 
@@ -249,6 +257,15 @@ class IntegrationManager:
                 if self._read_ownership(manifest) != owned:
                     raise FileExistsError("Integration ownership changed during install")
                 write(manifest, json.dumps(next_owned, indent=2) + "\n")
+        if dry_run:
+            targets = [manifest, Path(res["config_path"])]
+            if skill_file is not None:
+                targets.append(skill_file)
+            if hook_update is not None:
+                targets.extend(hook_update[:2])
+            res["preview_fingerprint"] = _json_fingerprint(
+                [(str(path), self._file_fingerprint(path)) for path in targets]
+            )
         return res
 
     def uninstall(self, runtime: str, *, home: Path | None = None, dry_run: bool = True) -> dict:

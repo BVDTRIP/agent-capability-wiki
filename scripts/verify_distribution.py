@@ -62,8 +62,12 @@ def validate_wheel(wheel: Path, expected_bundle: bytes) -> dict:
 
 
 def run(args: list[str], cwd: Path, env: dict[str, str], *, timeout: int = 120) -> str:
-    proc = subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
+    proc = subprocess.run(args, cwd=cwd, env=env, check=False, text=True,
                           encoding="utf-8", capture_output=True, timeout=timeout)
+    if proc.returncode:
+        print(proc.stdout, file=sys.stderr)
+        print(proc.stderr, file=sys.stderr)
+        proc.check_returncode()
     return proc.stdout
 
 
@@ -104,7 +108,9 @@ def smoke(wheel: Path, bundle: bytes, constraints: Path, fixture: Path) -> dict:
     uv = shutil.which("uv")
     require(uv is not None, "uv is required for distribution smoke")
     with tempfile.TemporaryDirectory(prefix="capwiki distribution ") as temporary:
-        root = Path(temporary)
+        # macOS temp paths may start under /var, an alias of /private/var.
+        # Authorize the real synthetic root; never weaken source policy.
+        root = Path(temporary).resolve()
         home, instance, bin_dir, tool_dir = (root / name for name in
                                              ("home", "instance", "tool bin", "tools"))
         shutil.copytree(fixture, home)

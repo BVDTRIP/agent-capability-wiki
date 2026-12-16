@@ -132,3 +132,23 @@ def test_missing_interpreter_reports_repair(monkeypatch):
     monkeypatch.setattr(sys, "executable", None)
     with pytest.raises(FileNotFoundError, match="reinstall"):
         resolve_mcp_command()
+
+
+def test_setup_never_rediscovers_unapproved_source_after_preview(tmp_path, monkeypatch):
+    home, paths = fixture(tmp_path)
+    plan = plan_setup(paths, home=home, clients=("codex",))
+    original = IntegrationManager.install
+
+    def concurrent_source(self, runtime, **kwargs):
+        result = original(self, runtime, **kwargs)
+        if kwargs.get("dry_run"):
+            extra = home / ".cursor/skills/unapproved/SKILL.md"
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text("---\nname: unapproved\ndescription: not authorized\n---\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(IntegrationManager, "install", concurrent_source)
+    result = apply_setup(plan, approve_sources=True)
+    assert result.status == "configured"
+    assert result.scan_summary["skills_indexed"] == 1
+    assert [source.model_dump() for source in CapWikiConfig.load(paths.config_file).sources] == list(plan.sources)

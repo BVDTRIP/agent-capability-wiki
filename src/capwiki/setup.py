@@ -60,7 +60,7 @@ def _config_digest(paths: InstancePaths) -> str | None:
         return None
 
 
-def plan_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) -> SetupPlan:
+def _build_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) -> tuple[SetupPlan, CapWikiConfig]:
     home = home.resolve()
     before = _config_digest(paths)
     cfg = initial_config(paths, home)
@@ -85,7 +85,12 @@ def plan_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) ->
                 exclusions=tuple(cfg.exclusions), integration_previews=previews,
                 existing_config_digest=before)
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
-    return SetupPlan(**data, plan_digest=digest)
+    return SetupPlan(**data, plan_digest=digest), cfg
+
+
+def plan_setup(paths: InstancePaths, *, home: Path, clients: tuple[str, ...]) -> SetupPlan:
+    plan, _ = _build_setup(paths, home=home, clients=clients)
+    return plan
 
 
 def apply_setup(plan: SetupPlan, *, approve_sources: bool,
@@ -97,13 +102,12 @@ def apply_setup(plan: SetupPlan, *, approve_sources: bool,
     paths = InstancePaths.resolve(plan.instance)
     home = Path(plan.home)
     try:
-        current = plan_setup(paths, home=home, clients=plan.selected_clients)
+        current, cfg = _build_setup(paths, home=home, clients=plan.selected_clients)
         if current.plan_digest != plan.plan_digest:
             return SetupResult("conflict", {}, {}, ("Configuration changed; review a new plan.",))
         if any(p["status"] != "preview" for p in current.integration_previews.values()):
             return SetupResult("conflict", current.integration_previews, {},
                                ("Resolve the integration conflict or choose another client.",))
-        cfg = initial_config(paths, home)
         if _config_digest(paths) != current.existing_config_digest:
             return SetupResult("conflict", {}, {}, ("Instance configuration changed; review a new plan.",))
         summary = initialize_instance(paths, home, cfg, save_existing=False)

@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme-assets/hero-light.svg">
+  <img src="docs/readme-assets/hero-light.svg" alt="CapWiki: a task and registry connect to discovery, skills and feedback." width="1200">
+</picture>
+
 # CapWiki
 
 **Find the right skill for the task. Give your AI agents a shared capability layer.**
@@ -11,35 +17,9 @@ Local-first skill discovery, structured routing, an Obsidian-compatible knowledg
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 [![Stage](https://img.shields.io/badge/Stage-early%20development-orange)](#project-status)
 
-[Quickstart](#quickstart) · [Agent integration](#connect-your-agent) · [Architecture](#architecture) · [Project status](#project-status)
+**[Quickstart](#quickstart)** · [Capabilities](#what-it-includes) · [Agent integration](#connect-your-agent) · [Architecture](#architecture) · [Commands](#everyday-commands) · [Project status](#project-status)
 
 </div>
-
-## Why CapWiki?
-
-Installing more skills does not guarantee that an AI agent will discover or use the right one. Skills can be scattered across runtime-specific directories, plugins and catalogs, with overlapping names, different availability and uneven descriptions.
-
-CapWiki indexes authorized capability sources, builds a searchable knowledge layer and helps agents decide which skills to load for a particular task. It is designed to complement your existing agent and skill ecosystem, not replace them.
-
-| Without a shared discovery layer | With CapWiki |
-| --- | --- |
-| Search skills across different clients manually | Query a synchronized capability inventory |
-| Rely on names or long lists of descriptions | Retrieve candidates using lexical, vector and graph-related context |
-| Guess which similarly named skill is available | Resolve explicit requests and canonical identities |
-| Load instructions before deciding whether they matter | Discover candidates first, read selected skills on demand |
-| Lose context about which skills were useful | Record revision-bound feedback for later retrieval |
-
-## What it includes
-
-| Capability | What it does |
-| --- | --- |
-| **Skill Discovery** | Task- or plan-oriented recommendations, explicit requests, exclusions and abstention when no suitable match is found. |
-| **Capability Wiki** | A canonical inventory and generated Markdown knowledge cards, with provenance and source authorization. |
-| **Hybrid Retrieval** | Contextual lexical ranking, 12-domain classification, Italian/English expansion, optional vector retrieval and revision-bound memory. |
-| **Skill Graph & Query Library** | Explore relationships between capabilities and search synchronized catalogs; Graphify navigation requires a generated graph. |
-| **Skill Memory** | Record recommendations, loading and usage feedback separately, with revision-aware bindings. |
-| **LLM Wiki & Obsidian** | Document ingestion, native wiki helpers, link diagnostics and instance backup/restore. |
-| **MCP & Dashboard** | Structured tool results, an embedded Astryx Skill Discovery interface for compatible hosts, a localhost dashboard, and an optional desktop Companion. |
 
 ## Quickstart
 
@@ -81,6 +61,39 @@ capwiki ui --port 8765
 ```
 
 Open <http://127.0.0.1:8765> to inspect search, inventory, integrations, memory and diagnostics. The dashboard binds to loopback and protects API requests with a session token. It is separate from the embedded MCP interface.
+
+## Why CapWiki?
+
+Installing more skills does not guarantee that an AI agent will discover or use the right one. Skills can be scattered across runtime-specific directories, plugins and catalogs, with overlapping names, different availability and uneven descriptions.
+
+CapWiki indexes authorized capability sources, builds a searchable knowledge layer and helps agents decide which skills to load for a particular task. It is designed to complement your existing agent and skill ecosystem, not replace them.
+
+| Without a shared discovery layer | With CapWiki |
+| --- | --- |
+| Search skills across different clients manually | Query a synchronized capability inventory |
+| Rely on names or long lists of descriptions | Retrieve candidates using lexical, vector and graph-related context |
+| Guess which similarly named skill is available | Resolve explicit requests and canonical identities |
+| Load instructions before deciding whether they matter | Discover candidates first, read selected skills on demand |
+| Lose context about which skills were useful | Record revision-bound feedback for later retrieval |
+
+## What it includes
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/workflow.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme-assets/workflow-light.svg">
+  <img src="docs/readme-assets/workflow-light.svg" alt="Conceptual workflow: authorized sources, canonical inventory, discovery, agent skill reading and feedback" width="1200">
+</picture>
+
+
+| Capability | What it does |
+| --- | --- |
+| **Skill Discovery** | Task- or plan-oriented recommendations, explicit requests, exclusions and abstention when no suitable match is found. |
+| **Capability Wiki** | A canonical inventory and generated Markdown knowledge cards, with provenance and source authorization. |
+| **Hybrid Retrieval** | Contextual lexical ranking, 12-domain classification, Italian/English expansion, optional vector retrieval and revision-bound memory. |
+| **Skill Graph & Query Library** | Explore relationships between capabilities and search synchronized catalogs; Graphify navigation requires a generated graph. |
+| **Skill Memory** | Record recommendations, loading and usage feedback separately, with revision-aware bindings. |
+| **LLM Wiki & Obsidian** | Document ingestion, native wiki helpers, link diagnostics and instance backup/restore. |
+| **MCP & Dashboard** | Structured tool results, an embedded Astryx Skill Discovery interface for compatible hosts, a localhost dashboard, and an optional desktop Companion. |
 
 ## Connect your agent
 

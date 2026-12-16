@@ -1,0 +1,38 @@
+name: Beta feedback
+description: Report the result of one CapWiki test scenario without private data.
+title: "[Beta]: "
+labels: ["beta-feedback"]
+body:
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: Scenario
+      options:
+        - Fresh setup
+        - Accessibility or SQL ranking
+        - Exclusion or no match
+        - Agent integration preview
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Python and uv versions, commit
+      placeholder: Windows 11 / Python 3.13 / uv 0.13 / commit abc123
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Include the exact fixture command or a synthetic query, and a short sanitized excerpt.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed credentials, identifying paths, vault contents and private logs. I will report security vulnerabilities privately.
+          required: true

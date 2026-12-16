@@ -1,0 +1,107 @@
+{
+  "catalog": {
+    "ui-visual-validator": "frontend UI design layout visual verification dashboard components",
+    "album-dashboard": "music album dashboard page load",
+    "design-system": "UI components layout styling themes design system tokens",
+    "seo-authority-builder": "SEO documentation API examples authority",
+    "database-design": "relational database design SQL schema indexes migrations",
+    "obsidian-bases": "Obsidian database views schema indexes notes",
+    "supabase-rls": "Supabase PostgreSQL row level security policies SQL query",
+    "mongodb-search": "MongoDB database search query security policy",
+    "desktop-distribution": "general desktop packaging installer distribution",
+    "makepad-deployment": "Makepad Rust app packaging installer cross-platform distribution",
+    "release-verification": "source provenance release verification evidence completion",
+    "artcraft-qa": "ArtCraft production quality engineering code change",
+    "code-review": "independent code review requirements Git merging branch",
+    "seo-review": "SEO content review requirements branch",
+    "mcp-app-development": "MCP server interactive HTML UI app side pane tools",
+    "upstash-vector-js": "Upstash vector JS MCP server tool",
+    "a11y-debugging": "semantic HTML accessibility ARIA labels keyboard focus color contrast",
+    "gsap-scrolltrigger": "GSAP visual HTML animation focus color",
+    "web-perf": "debug slow page load largest contentful paint core web vitals LCP",
+    "cookie-debugging": "diagnose HTTP 401 redirect session expiration cookies SameSite authentication",
+    "memory-leak-debugging": "javascript OOM heap snapshot comparison memory leak debugging",
+    "obsidian-memory": "Obsidian notes memory vault snapshot",
+    "dependency-audit": "audit dependency supply chain vulnerabilities security hardening",
+    "seo-audit": "SEO audit website dependencies",
+    "minimal-code-change": "small surgical code changes YAGNI avoid over-engineering and bloat",
+    "library-documentation": "retrieve current official framework library API documentation code examples",
+    "mobile-ui-audit": "Android and iOS mobile UI contrast touch targets layout focus",
+    "postgres-backup": "PostgreSQL backup pg_dump restore retention point in time",
+    "mysql-index-review": "MySQL schema and index query performance review",
+    "react-component-tests": "React component tests using Testing Library interactions",
+    "api-contract-testing": "Validate API contract with OpenAPI schema and consumer tests",
+    "memory-pressure-linux": "Diagnose physical host Linux kernel memory pressure and swaps",
+    "storybook-layout": "Compose UI visual stories and snapshots in Storybook",
+    "oauth-rotation": "Rotate OAuth refresh credentials and detect expiry",
+    "node-version-upgrade": "Upgrade Node runtime version and check breaking changes",
+    "bundle-size-review": "Analyze bundle size and JavaScript dependency graph"
+  },
+  "cases": [
+    [
+      "qual è la skill per verificare tab order, focus visibile e nomi dei pulsanti?",
+      "React browser DOM",
+      "a11y-debugging"
+    ],
+    [
+      "why is this page taking longer to paint its largest element?",
+      "Chrome LCP Core Web Vitals",
+      "web-perf"
+    ],
+    [
+      "repeated login redirects after I reload; cookies are not retained",
+      "HTTP SameSite session",
+      "cookie-debugging"
+    ],
+    [
+      "the Node service climbs in RAM after each request; compare heaps",
+      "JavaScript heap snapshot",
+      "memory-leak-debugging"
+    ],
+    [
+      "review a pull request against its acceptance criteria before merging",
+      "Git and code review",
+      "code-review"
+    ],
+    [
+      "serve an interactive HTML panel alongside tools",
+      "Model Context Protocol MCP app",
+      "mcp-app-development"
+    ],
+    [
+      "how do I ship an installer for a Rust desktop UI?",
+      "Makepad Rust packaging",
+      "makepad-deployment"
+    ],
+    [
+      "quali test mettere per verificare logica e click di un componente React?",
+      "React Testing Library",
+      "react-component-tests"
+    ],
+    [
+      "how to recover a cloud PostgreSQL database to yesterday",
+      "pg_dump restore retention",
+      "postgres-backup"
+    ],
+    [
+      "help me understand the latest official library API and examples",
+      "framework documentation",
+      "library-documentation"
+    ],
+    [
+      "traduci questa ricetta per tiramisù al pistacchio",
+      "",
+      null
+    ],
+    [
+      "calcola la rotta di una barca a vela con marea e vento",
+      "",
+      null
+    ],
+    [
+      "suggerisci la tecnica per regolare l'intonazione del violino",
+      "",
+      null
+    ]
+  ]
+}

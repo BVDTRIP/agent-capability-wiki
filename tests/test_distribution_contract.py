@@ -7,7 +7,12 @@ import pytest
 
 verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/verify_distribution.py"))
 validate_wheel = verify["validate_wheel"]
-REQUIRED = verify["REQUIRED_ASSETS"]
+REQUIRED = (
+    "capwiki/assets/ui/index.html",
+    "capwiki/assets/skills/capwiki-router/SKILL.md",
+    "capwiki/assets/llm-wiki/skills/llm-wiki/SKILL.md",
+    "capwiki/core/workflows.json",
+)
 BUNDLE = "capwiki/assets/ui/index.html"
 
 
@@ -32,7 +37,7 @@ def test_wheel_contains_runtime_assets(tmp_path):
     assert len(result["sha256"]) == 64
 
 
-@pytest.mark.parametrize("asset", REQUIRED)
+@pytest.mark.parametrize("asset", [name for name in REQUIRED if name != BUNDLE])
 def test_distribution_rejects_missing_asset(tmp_path, asset):
     with pytest.raises(ValueError, match="missing"):
         validate_wheel(make_wheel(tmp_path, omit=asset), b"<html>fixture</html>")

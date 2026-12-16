@@ -17,7 +17,7 @@ Local-first skill discovery, structured routing, an Obsidian-compatible knowledg
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 [![Stage](https://img.shields.io/badge/Stage-early%20development-orange)](#project-status)
 
-**[Quickstart](#quickstart)** · [Capabilities](#what-it-includes) · [Agent integration](#connect-your-agent) · [Architecture](#architecture) · [Commands](#everyday-commands) · [Project status](#project-status)
+**[Quickstart](#quickstart)** · [Beta test](docs/beta/README.md) · [Capabilities](#what-it-includes) · [Agent integration](#connect-your-agent) · [Architecture](#architecture) · [Commands](#everyday-commands) · [Project status](#project-status)
 
 </div>
 

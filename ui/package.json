@@ -10,9 +10,9 @@
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
-    "@astryxdesign/cli": "0.7.17",
-    "@astryxdesign/core": "0.7.17",
-    "@astryxdesign/theme-neutral": "0.7.17",
+    "@astryxdesign/cli": "0.7.23",
+    "@astryxdesign/core": "0.7.23",
+    "@astryxdesign/theme-neutral": "0.7.23",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@stylexjs/stylex": "^0.19.0",
     "react": "^19.0.0",

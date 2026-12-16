@@ -45,5 +45,9 @@ jobs:
         run: |
           uv sync --locked --extra dev
           uv run --no-sync pytest -q
-      - name: Build wheel
-        run: uv build --wheel
+      - name: Build source distribution and wheel
+        run: uv build --clear
+      - name: Verify installed distribution outside checkout
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes --output-file dist/runtime-constraints.txt
+          uv run --no-sync python scripts/verify_distribution.py --dist dist --bundle ui/dist/index.html --constraints dist/runtime-constraints.txt --fixture docs/beta/fixture/home

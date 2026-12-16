@@ -1,0 +1,39 @@
+name: UI dependency resolution probe
+on:
+  push:
+    branches: [chore/ui-deps-resolution-probe]
+permissions:
+  contents: read
+jobs:
+  resolve-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Resolve coordinated updates with npm
+        working-directory: ui
+        run: |
+          npm view @vitejs/plugin-react@latest version peerDependencies engines --json
+          npm install --package-lock-only --ignore-scripts --save-exact @astryxdesign/cli@0.7.23 @astryxdesign/core@0.7.23 @astryxdesign/theme-neutral@0.7.23
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript@7.0.2 vite@8.4.2 @vitejs/plugin-react@latest
+          npm ci
+          npm test
+          npm run build
+          git diff --stat
+      - name: Emit verified public package manifests
+        working-directory: ui
+        run: |
+          node --input-type=module - <<'NODE'
+          import fs from 'node:fs';
+          for (const name of ['package.json','package-lock.json']) {
+            const data = fs.readFileSync(name,'utf8');
+            const chunks = data.match(/[\s\S]{1,2048}/g) || [];
+            chunks.forEach((value,i) => console.log('CAPWIKI_LOCK ' + JSON.stringify({name,i,total:chunks.length,value})));
+          }
+          NODE

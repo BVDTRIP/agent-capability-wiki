@@ -330,7 +330,7 @@ class CapWikiEngine:
         return self.config
 
     def route_discovery(self, query: str, *, client="generic", requested=None, excluded=None,
-                        fusion="rrf", limit=3, context=""):
+                        fusion="rrf", limit=3, context="", dedup=True):
         """Use the original structured router, with revision-bound ranking as an extension."""
         from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
         from capwiki.core.inventory import open_inventory
@@ -363,7 +363,7 @@ class CapWikiEngine:
                 index.ensure()
                 raw = route(reg, self.paths.capabilities_dir, query, explicit_names=requested,
                             limit=limit, excluded_names=excluded, client_catalog=catalog,
-                            wiki_index=index, rank_candidates=ranker, context=context)
+                            wiki_index=index, rank_candidates=ranker, context=context, dedup=dedup)
             return {**raw, "retrieval_mode": ranker.mode, "semantic_status": vector_failure or ranker.semantic_status,
                     "provider": self.provider.name}
         finally:

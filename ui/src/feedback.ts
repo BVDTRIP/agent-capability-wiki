@@ -19,11 +19,13 @@ export function feedbackArguments(
         ),
       )
     : run;
+  const group = taskRun?.groups?.find((g) => g.items.some((entry) =>
+    entry.canonicalId === item.canonicalId && entry.contentSha256 === item.contentSha256));
   return {
     skill: item.canonicalId,
     outcome,
     tier: item.provenance.toLowerCase(),
-    query: taskRun?.query === "(nessuna query)" ? "" : (taskRun?.query ?? ""),
+    query: group?.query ?? (taskRun?.query === "(nessuna query)" ? "" : (taskRun?.query ?? "")),
     content_sha256: item.contentSha256!,
   };
 }
@@ -45,4 +47,25 @@ export function assertFeedbackRecorded(
       row.outcome !== args.outcome || row.event !== "selected" || row.stage !== "USAGE") {
     throw new Error("Conferma del server non corrispondente");
   }
+}
+
+export function mergeActivityRun(runs: SkillDiscoveryRun[], incoming: SkillDiscoveryRun): SkillDiscoveryRun[] {
+  if (incoming.state === "loaded" && incoming.items.length === 1) {
+    const loaded = incoming.items[0];
+    const matches = (entry: SkillItem) => !!loaded.canonicalId &&
+      /^[a-f0-9]{64}$/.test(loaded.contentSha256 ?? "") &&
+      loaded.canonicalId === entry.canonicalId && loaded.contentSha256 === entry.contentSha256 &&
+      ["candidate", "selected", "memory_recall", "loaded", "used"].includes(entry.state);
+    let index = runs.length - 1;
+    while (index >= 0 && (runs[index].state === "loaded" || !runs[index].items.some(matches))) index--;
+    if (index >= 0) {
+      const prior = runs[index];
+      const update = (entry: SkillItem): SkillItem => matches(entry) && entry.state !== "used"
+        ? { ...entry, state: "loaded" } : entry;
+      const merged = { ...prior, items: prior.items.map(update),
+        groups: prior.groups?.map((group) => ({ ...group, items: group.items.map(update) })) };
+      return runs.map((run, i) => i === index ? merged : run);
+    }
+  }
+  return [...runs.filter((run) => run.id !== incoming.id), incoming];
 }

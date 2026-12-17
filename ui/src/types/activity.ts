@@ -18,6 +18,8 @@ export interface SkillItem {
   reason: string;
   canonicalId?: string;
   contentSha256?: string | null;
+  status?: string;
+  matchedDomain?: string | null;
 }
 
 export interface WorkflowStep {
@@ -33,6 +35,7 @@ export interface SkillDiscoveryRun {
   backend: string;
   latencyMs: number;
   items: SkillItem[];
+  groups?: { context: string; query: string; items: SkillItem[] }[];
   workflow?: {
     pattern: string;
     maxSkillsPerStep: number;

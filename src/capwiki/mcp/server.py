@@ -86,113 +86,222 @@ def _default_client(client: str | None) -> str:
     return val if val in _KNOWN_CLIENTS else "generic"
 
 
-@mcp.tool(title="Skill Discovery", meta=SEARCH_UI_META)
-def search_skills(
-    query: Annotated[
-        str,
-        Field(
-            description=(
-                "Concise technical keywords in ENGLISH describing the task or sub-task "
-                "(e.g. 'accessibility a11y aria keyboard contrast', 'parallel subagents'). "
-                "ALWAYS translate non-English user requests into English keywords."
-            )
-        ),
-    ] = "",
-    scope: Annotated[
-        str,
-        Field(
-            description=(
-                "'task' (default: top-3 compact, no macro-workflow — use for specific tasks and subagents) "
-                "or 'plan' (top-5 + ordered Workflow steps — use when planning multi-phase work)."
-            )
-        ),
-    ] = "task",
-    client: str | None = None,
-    limit: int | None = None,
-    requested: list[str] | None = None,
-    excluded: list[str] | None = None,
-    fusion: Literal["rrf", "weighted_linear"] = "rrf",
-    context: Annotated[str, Field(description="Optional project stack or domain hint; not an explicit skill request.")] = "",
-) -> CallToolResult:
-    """Search local Agent Capability Wiki skills and render the unified Astryx Skill Discovery UI.
+def _registry_skill_id(match):
+    if match.get("canonical_id"):
+        return match["canonical_id"]
+    if match.get("source") and match.get("name"):
+        return f"skill::{match['source']}/{match['name']}"
+    return ""
 
-    Use scope='plan' when planning multi-phase work (top-5 + Workflow steps).
-    Use scope='task' (default) for targeted tasks and subagents (top-3 compact, no workflow noise).
-    Always pass concise English technical keywords in `query`.
-    """
-    eff_client = _default_client(client)
-    scope_norm = "plan" if (scope or "").strip().lower() == "plan" else "task"
-    eff_limit = limit if (isinstance(limit, int) and limit > 0) else (5 if scope_norm == "plan" else 3)
 
-    t0 = time.perf_counter()
+def _resolve_memory(reg, items):
+    """Do not attribute name-only feedback to an arbitrary variant."""
+    resolved = []
+    for item in items:
+        if item.get("canonical_id"):
+            resolved.append(item)
+            continue
+        matches = reg.resolve([item["name"]])[0].get("matches", [])
+        if len(matches) > 1:
+            item = {**item, "possible_ids": {_registry_skill_id(m) for m in matches}}
+        elif matches:
+            item = {**item, "canonical_id": _registry_skill_id(matches[0])}
+        resolved.append(item)
+    return resolved
+
+
+def _memory_exclusions(reg, excluded):
+    # Recall runs outside retrieval, so apply registry aliases there too.
+    names = {name.casefold() for name in excluded if "::" not in name}
+    ids = {name for name in excluded if "::" in name}
+    for name in excluded:
+        if name in ids:
+            continue
+        for match in reg.resolve([name])[0].get("matches", []):
+            if cid := _registry_skill_id(match):
+                ids.add(cid)
+            elif match.get("name"):
+                names.add(match["name"].casefold())
+    return names, ids
+
+
+def _allowed_memory(items, blocked):
+    names, ids = blocked
+    return [
+        item for item in items
+        if item.get("canonical_id") not in ids
+        and not ids.intersection(item.get("possible_ids", ()))
+        and (item.get("name") or "").casefold() not in names
+    ]
+
+
+def group_candidates(groups: list[list[dict]], limits: list[int]) -> list[list[dict]]:
+    """Reserve explicit decisions before limiting additional suggestions."""
+    variants = {}
+    for group in groups:
+        for item in group:
+            if item.get("canonical_id") and item.get("name"):
+                variants.setdefault(item["name"].casefold(), set()).add(item["canonical_id"])
+    hints = set()
+    seen = set()
+    result = []
+    for group, limit in zip(groups, limits, strict=True):
+        selected = []
+        count = 0
+        for item in group:
+            cid = item.get("canonical_id")
+            key = ("id", cid) if cid else ("name", item.get("name", "").strip().casefold())
+            if "status" not in item:
+                if count >= limit or key in seen or not key[1]:
+                    continue
+                name = item.get("name", "").casefold()
+                if not cid and item.get("source") == "memory":
+                    candidates = variants.get(name, set())
+                    if len(candidates) > 1 or any(("id", candidate) in seen for candidate in candidates):
+                        continue
+                    hints.add(name)
+                elif name in hints:
+                    continue
+                count += 1
+            seen.add(key)
+            selected.append(item)
+        result.append(selected)
+    return result
+
+
+
+def _to_ui_item(it: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": it["name"],
+        "provenance": "MEM" if it.get("source") == "memory" else it.get("tier", "CORE"),
+        "state": it["state"],
+        "reason": it.get("reason") or it.get("description", ""),
+        "matchedDomain": it.get("matched_domain"),
+        **({"status": it["status"]} if "status" in it else {}),
+        "canonicalId": it.get("canonical_id", ""),
+        "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
+    }
+
+
+def _search_activity(query, context, requested, excluded, limit, client, fusion, scope):
     inst_paths = InstancePaths.resolve(VAULT)
     if inst_paths.config_file.is_file() or inst_paths.retrieval_db.is_file():
         from capwiki.core.engine import CapWikiEngine
 
         raw = CapWikiEngine(inst_paths).route_discovery(
-            query, client=eff_client, requested=requested, excluded=excluded, limit=eff_limit, fusion=fusion, context=context,
+            query, client=client, requested=requested, excluded=excluded, limit=limit,
+            fusion=fusion, context=context, dedup=False,
         )
         memory_items = []
     else:
         ensure_fresh_inventory(VAULT)
         with closing(open_inventory(VAULT)) as reg:
             catalog = (load_codex_catalog(Path.home() / ".codex/config.toml")
-                       if eff_client == "codex" else load_antigravity_catalog())
-            payload = {"task": query, "requested": requested or [], "excluded": excluded or [],
+                       if client == "codex" else load_antigravity_catalog())
+            payload = {"task": query, "requested": requested, "excluded": excluded,
                        "discover_additional": True, "context": context}
             raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
-                                   limit=eff_limit, client_catalog=catalog)
-            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope_norm == "task" else 2, context=context)
-
-    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                                   limit=limit, client_catalog=catalog, dedup=False)
+            blocked = _memory_exclusions(reg, list(dict.fromkeys([*excluded, *raw.get("excluded", [])])))
+            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope == "task" else 2, context=context)
+            # Legacy recall is advisory; the configured route owns verified memory and revisions.
+            memory_items = _allowed_memory(_resolve_memory(reg, memory_items), blocked)
     raw["backend_used"] = "capability-wiki"
-    raw["router_ms"] = elapsed_ms
-
     activity = normalize_router_payload(raw, query=query, memory_items=memory_items)
-    if scope_norm == "task":
+    if scope == "task":
         activity["workflow"] = None
+    return raw, activity
 
-    run_obj: dict[str, Any] = {
-        "id": f"run-{int(time.time() * 1000)}",
-        "query": query or "(nessuna query)",
-        "state": activity["state"],
-        "backend": activity["backend"],
-        "retrievalMode": raw.get("retrieval_mode", "degraded_lexical"),
-        "semanticStatus": raw.get("semantic_status", "not_requested"),
-        "latencyMs": elapsed_ms,
-        "items": [
-            {
-                "name": it["name"],
-                "provenance": "MEM" if it.get("source") == "memory" else it.get("tier", "CORE"),
-                "state": it["state"],
-                "reason": it.get("reason") or it.get("description", ""),
-                "matchedDomain": it.get("matched_domain"),
-                "canonicalId": it.get("canonical_id", ""),
-                "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
-            }
-            for it in activity["items"][:eff_limit]
-        ],
+
+@mcp.tool(title="Skill Discovery", meta=SEARCH_UI_META)
+def search_skills(
+    query: Annotated[str, Field(description="Concise English technical task keywords.")] = "",
+    scope: Annotated[str, Field(description="'task' for targeted work; 'plan' for multi-phase workflows.")] = "task",
+    client: str | None = None,
+    limit: int | None = None,
+    requested: list[str] | None = None,
+    excluded: list[str] | None = None,
+    fusion: Literal["rrf", "weighted_linear"] = "rrf",
+    context: Annotated[str, Field(description="Optional project stack or domain hint; not an explicit skill request.")] = "",
+    queries: Annotated[list[dict[str, Any]] | None, Field(description="One batch of context/query/optional limit objects for multi-domain discovery.")] = None,
+) -> CallToolResult:
+    """Discover relevant skills once per request; select and load only applicable results."""
+    client = _default_client(client)
+    scope = "plan" if (scope or "").strip().lower() == "plan" else "task"
+    limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else (5 if scope == "plan" else 3)
+    requested = requested or []
+    excluded = excluded or []
+    batch = queries is not None
+    slots = []
+    if batch:
+        for slot in queries:
+            if not isinstance(slot, dict):
+                continue
+            q = str(slot.get("query") or "").strip()
+            if not q:
+                continue
+            c = str(slot.get("context") or "").strip()
+            n = slot.get("limit")
+            slots.append((c, q, n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else limit))
+    else:
+        slots.append((context, query, limit))
+    if not slots and requested:
+        slots.append((context, query, limit))
+
+    t0 = time.perf_counter()
+    raws, acts = [], []
+    reserved = len(requested)
+    for i, (c, q, n) in enumerate(slots):
+        raw, act = _search_activity(q, c, requested if i == 0 else [], excluded,
+                                    n + reserved, client, fusion, scope)
+        reserved += n
+        raws.append(raw)
+        acts.append(act)
+    grouped = group_candidates([a["items"] for a in acts], [n for _, _, n in slots])
+    items = [item for group in grouped for item in group]
+    elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+    workflow = next((a["workflow"] for a in acts if a.get("workflow")), None)
+    state = ("error_fallback" if any(a["state"] == "error_fallback" for a in acts)
+             else "empty" if not items else acts[0]["state"] if not batch else "found")
+    label = " | ".join(c or q for c, q, _ in slots) if batch else query
+    activity = {
+        "system": "combined" if any(it.get("source") == "memory" for it in items) else "router",
+        "state": state, "query": label, "backend": "capability-wiki", "latency_ms": elapsed,
+        "items": items, "workflow": workflow, "diagnostics": [d for a in acts for d in a.get("diagnostics", [])],
     }
-    wf = activity.get("workflow")
-    if scope_norm == "plan" and isinstance(wf, dict) and wf.get("ordered_steps"):
+    def common(key, default):
+        values = {r.get(key, default) for r in raws}
+        return next(iter(values)) if len(values) == 1 else "mixed" if values else default
+    run_obj = {
+        "id": f"run-{int(time.time() * 1000)}", "query": label or "(nessuna query)",
+        "state": state, "backend": "capability-wiki", "latencyMs": elapsed,
+        "retrievalMode": common("retrieval_mode", "degraded_lexical"),
+        "semanticStatus": common("semantic_status", "not_requested"),
+        "items": [_to_ui_item(it) for it in items],
+    }
+    if batch:
+        activity["groups"] = [{"context": c or q, "query": q, "items": group}
+                              for (c, q, _), group in zip(slots, grouped, strict=True)]
+        run_obj["groups"] = [{**g, "items": [_to_ui_item(it) for it in g["items"]]}
+                             for g in activity["groups"]]
+    if scope == "plan" and isinstance(workflow, dict) and workflow.get("ordered_steps"):
         run_obj["workflow"] = {
-            "pattern": wf.get("pattern", ""),
-            "maxSkillsPerStep": wf.get("max_skills_per_step", 1),
-            "steps": [
-                {"role": s["role"], "skillName": s["skill_name"], "matched": s["skill_name"] in {i["name"] for i in run_obj["items"]}}
-                for s in wf["ordered_steps"]
-            ],
+            "pattern": workflow.get("pattern", ""),
+            "maxSkillsPerStep": workflow.get("max_skills_per_step", 1),
+            "steps": [{"role": st["role"], "skillName": st["skill_name"],
+                       "matched": st["skill_name"] in {it["name"] for it in items}}
+                      for st in workflow["ordered_steps"]],
         }
-
-    for it in activity["items"][:eff_limit]:
-        if it.get("state") in {"candidate", "selected", "memory_recall"}:
-            identity = it.get("canonical_id") if inst_paths.config_file.is_file() else it["name"]
+    configured = InstancePaths.resolve(VAULT).config_file.is_file()
+    for (_, q, _), group in zip(slots, grouped, strict=True):
+        for it in group:
+            if "status" in it or it.get("state") not in {"candidate", "selected", "memory_recall"}:
+                continue
+            identity = it.get("canonical_id") if configured else it["name"]
             if identity:
-                _safe_log_usage(identity, "recommended", tier=it.get("tier", "unknown"), task=query)
-
-    md = render_markdown(activity, variant="unified", scope=scope_norm)
+                _safe_log_usage(identity, "recommended", tier=it.get("tier", "unknown"), task=q)
     return CallToolResult(
-        content=[TextContent(type="text", text=md)],
+        content=[TextContent(type="text", text=render_markdown(activity, variant="unified", scope=scope))],
         structuredContent={"run": run_obj},
     )
 
@@ -342,7 +451,7 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
     }
     return CallToolResult(
         content=[TextContent(type="text", text=header + text)],
-        structuredContent={"run": run_obj},
+        structuredContent={"event": "skill_loaded", "run": run_obj},
     )
 
 

@@ -104,7 +104,11 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
             </Text>
           ) : (
             <VStack gap={2}>
-              {latest.items.map((item, idx) => {
+              {(latest.groups?.length ? latest.groups : [{ context: "", query: latest.query, items: latest.items }]).map((group, groupIndex) => (
+              <VStack key={groupIndex} gap={2}>
+              {group.context && <Text size="sm" weight="semibold">{group.context}</Text>}
+              {group.items.length === 0 && <Text size="sm" color="secondary">Nessuna nuova skill pertinente.</Text>}
+              {group.items.map((item, idx) => {
                 const st = STATE_META[item.state];
                 const key = `${latest.id}-${item.canonicalId ?? item.name}-${item.contentSha256 ?? ""}`;
                 const fb = feedbackMap[key];
@@ -119,7 +123,7 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
                             {item.name}
                           </Text>
                           <Badge label={item.provenance} variant={item.provenance === "MEM" ? "purple" : "neutral"} />
-                          <Badge label={st.label} variant={st.variant} />
+                          <Badge label={item.status ?? st.label} variant={st.variant} />
                         </HStack>
                         <Text size="sm" color="secondary">
                           {item.reason}
@@ -143,6 +147,8 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
                   </VStack>
                 );
               })}
+              </VStack>
+              ))}
             </VStack>
           )}
 

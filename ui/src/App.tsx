@@ -10,7 +10,7 @@ import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral";
 import { SkillDiscoveryActivity } from "./components/SkillDiscoveryActivity";
 import type { SkillDiscoveryRun, SkillItem } from "./types/activity";
-import { feedbackArguments, assertFeedbackRecorded, type FeedbackOutcome } from "./feedback";
+import { feedbackArguments, assertFeedbackRecorded, mergeActivityRun, type FeedbackOutcome } from "./feedback";
 
 const FALLBACK_SCENARIOS: Record<string, { label: string; runs: SkillDiscoveryRun[] }> = {
   unified: {
@@ -106,7 +106,7 @@ export function App() {
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { run?: SkillDiscoveryRun } | undefined;
       if (sc?.run) {
-        setLiveRuns((prev) => [...prev.filter((r) => r.id !== sc.run!.id), sc.run!]);
+        setLiveRuns((prev) => mergeActivityRun(prev, sc.run!));
       }
     };
 

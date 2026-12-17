@@ -1,0 +1,18 @@
+{
+  "ingest_command": "capwiki wiki ingest docs/adr-routing-notes.md",
+  "ingest_result": {
+    "raw_path": "~/capwiki-demo/instance/raw/objects/519823e1bc8fba048f59fee562010e43f9e87f1712770b7f340817c479341efb",
+    "wiki_card": "~/capwiki-demo/instance/wiki/sources/adr-routing-notes--54a9d1db2d1e1fd5f69e9ede--v1.md",
+    "sha256": "519823e1bc8fba048f59fee562010e43f9e87f1712770b7f340817c479341efb",
+    "source_id": "54a9d1db2d1e1fd5f69e9ede9224f39fba9bedf3dd0c727071d55286b9aae332",
+    "version": 1
+  },
+  "lint_command": "capwiki lint",
+  "lint_result": {
+    "files_checked": 1046,
+    "broken_links_count": 0,
+    "broken_links": []
+  },
+  "sample_card_name": "a11y-aria-audit.md",
+  "sample_card_markdown": "---\ntitle: a11y-aria-audit\ncategory: entity\ncapability: a11y-aria-audit\nregistry_id: skill::a11y-aria-audit\ncanonical_id: skill::a11y-aria-audit\nkind: skill\nnamespace: codex_warm\naliases: []\nsource_path: ~/capwiki-demo/home/.codex/skills/a11y-aria-audit/SKILL.md\nsource_revision: ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91\nversion: local\nsummary: Audit keyboard navigation, ARIA roles, focus traps, and WCAG 2.2 AA color\n  contrast in React and web UIs.\ntags:\n- capability\n- skill\ndomains: []\nsources: 1\nprovenance: codex_warm\ncarbon_status: UNMATCHED\ngraphify_status: NONE\nvalidation_status: VERIFIED\nupdated: '2026-12-16'\n---\n\n# a11y-aria-audit\n\n## Descrizione & Capacità\nAudit keyboard navigation, ARIA roles, focus traps, and WCAG 2.2 AA color contrast in React and web UIs.\n\nVerify WCAG 2.2 AA compliance before shipping UI components.\n\n## Quando usare / Quando non usare\n- **Quando usare:** Non dichiarato nelle fonti\n- **Quando non usare:** Non dichiarato nelle fonti\n\n## Esempi di task\nNon dichiarato nelle fonti\n\n## Terminologia IT/EN\n- Nome canonico: `a11y-aria-audit`\n\n## Prerequisiti & Input/Output\nNon dichiarato nelle fonti\n\n## Limiti & Dipendenze\nNon dichiarato nelle fonti\n\n## Complementari & Alternative\nNon dichiarato nelle fonti\n\n## Workflow & Caricamento & Compatibilità Agenti\n- Kind: `skill` | Namespace: `codex_warm`\n\n## Collegamenti & Provenienza Carbon/Graphify\n- **Provenienza:** `codex_warm` (`~/capwiki-demo/home/.codex/skills/a11y-aria-audit/SKILL.md`)\n- **Carbon Status:** `UNMATCHED`\n- **Graphify Status:** `NONE`\n- **Relazioni verificate:**\n- Non dichiarato nelle fonti\n"
+}

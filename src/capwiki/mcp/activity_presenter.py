@@ -98,21 +98,23 @@ def normalize_router_payload(
     }
 
     items: list[dict[str, Any]] = []
-    seen: set[str] = set()
     seen_ids: set[str] = set()
+    seen_names: set[str] = set()
     unresolved_names: set[str] = set()
 
     def duplicate(name, cid, *, explicit=False):
         key = name.casefold()
-        if not key or (cid and cid in seen_ids):
-            return True
-        if key in seen and not (explicit and cid and key not in unresolved_names):
+        if not key:
             return True
         if cid:
+            if cid in seen_ids:
+                return True
             seen_ids.add(cid)
-        else:
-            unresolved_names.add(key)
-        seen.add(key)
+            seen_names.add(key)
+            return False
+        if key in unresolved_names or (key in seen_names and not explicit):
+            return True
+        unresolved_names.add(key)
         return False
 
     # 1. Explicit requested skills
@@ -137,13 +139,14 @@ def normalize_router_payload(
         else:
             state = "empty"
         items.append({
+            "status": status or "NOT_FOUND",
             "name": name,
             "source": "router",
             "state": state,
             "tier": _infer_tier(match0.get("source", "")),
             "description": _truncate(match0.get("description", "")),
             "reason": "Richiesta esplicita" if status == "FOUND" else f"Stato: {status or 'NOT_FOUND'}",
-            "path": match0.get("path", ""),
+            "path": match0.get("path", "") if status == "FOUND" else "",
             "canonical_id": cid,
             "content_sha256": match0.get("digest") if status == "FOUND" and len(req.get("matches", [])) == 1 else None,
             "content_diverged": False,
@@ -224,8 +227,30 @@ def normalize_router_payload(
     }
 
 
+def _format_md_item(it: dict[str, Any], *, variant: str, scope: str) -> list[str]:
+    ist = STATES.get(it.get("state", "candidate"), STATES["candidate"])["label"]
+    src = "Memoria" if it.get("source") == "memory" else it.get("tier", "CORE")
+    if variant == "minimal":
+        return [f"- `{it['name']}` ({src} · {ist})"]
+    cid = it.get("canonical_id") or it["name"]
+    div_note = ""
+    if it.get("content_diverged") and it.get("duplicate_namespaces"):
+        other = it["duplicate_namespaces"][0].replace("skill::", "")
+        div_note = f" [variante in `{other}`]"
+    out = [
+        f"- **`{it['name']}`** (`{cid}` · {src}){div_note}"
+        if scope == "task"
+        else f"- **`{it['name']}`** (`{cid}` · {src} · {ist}){div_note}"
+    ]
+    if it.get("status"):
+        out[0] += f" [{it['status']}]"
+    if it.get("description"):
+        out.append(f"  - {_truncate(it['description'])}")
+    return out
+
+
 def render_markdown(activity: dict[str, Any], *, variant: str = "unified", scope: str = "plan") -> str:
-    """Compact, noise-free Markdown fallback (no ASCII art, no emoji spam)."""
+    """Compact, noise-free Markdown fallback (no ASCII art, no emoji spam, no raw filesystem paths)."""
     sys_info = SYSTEM_META.get(activity.get("system", "router"), SYSTEM_META["router"])
     st_info = STATES.get(activity.get("state", "found"), STATES["found"])
     ms = activity.get("latency_ms")
@@ -233,32 +258,35 @@ def render_markdown(activity: dict[str, Any], *, variant: str = "unified", scope
     lines = [f"**{meta}**"]
     if activity.get("query") and scope != "task":
         lines.append(f"> {activity['query']}")
+    groups = activity.get("groups")
     items = activity.get("items", [])
-    max_items = 3 if scope == "task" else 5
-    if not items:
+    if isinstance(groups, list) and groups:
+        has_any = False
+        for grp in groups:
+            ctx_label = (grp.get("context") or grp.get("query") or "contesto").strip()
+            g_items = grp.get("items") or []
+            lines.append(f"\n### {ctx_label}")
+            if not g_items:
+                lines.append("_Nessuna skill pertinente trovata._")
+            else:
+                has_any = True
+                for it in g_items:
+                    lines.extend(_format_md_item(it, variant=variant, scope=scope))
+        if has_any and variant != "minimal":
+            lines.append(
+                "\n_Triage: seleziona tutte le skill davvero pertinenti, scarta le altre senza chiamare `read_skill`, "
+                "carica le scelte con `read_skill(identifier)` e applicane realmente le istruzioni nel task._"
+            )
+    elif not items:
         lines.append("_Nessuna skill pertinente trovata._")
     else:
-        for it in items[:max_items]:
-            ist = STATES.get(it.get("state", "candidate"), STATES["candidate"])["label"]
-            src = "Memoria" if it.get("source") == "memory" else it.get("tier", "CORE")
-            if variant == "minimal":
-                lines.append(f"- `{it['name']}` ({src} · {ist})")
-            else:
-                cid = it.get("canonical_id") or it["name"]
-                div_note = ""
-                if it.get("content_diverged") and it.get("duplicate_namespaces"):
-                    other = it["duplicate_namespaces"][0].replace("skill::", "")
-                    div_note = f" [variante in `{other}`]"
-                if scope == "task":
-                    lines.append(f"- **`{it['name']}`** (`{cid}` · {src}){div_note}")
-                else:
-                    lines.append(f"- **`{it['name']}`** (`{cid}` · {src} · {ist}){div_note}")
-                if it.get("description"):
-                    lines.append(f"  - {it['description']}")
-                if it.get("path"):
-                    lines.append(f"  - Path: `{it['path']}`")
+        for it in items:
+            lines.extend(_format_md_item(it, variant=variant, scope=scope))
         if variant != "minimal":
-            lines.append("_Usa `read_skill(identifier)` per caricare._")
+            lines.append(
+                "_Triage: seleziona tutte le skill davvero pertinenti, scarta le altre senza chiamare `read_skill`, "
+                "carica le scelte con `read_skill(identifier)` e applicane realmente le istruzioni nel task._"
+            )
     wf = activity.get("workflow") if scope != "task" else None
     if isinstance(wf, dict) and wf.get("ordered_steps"):
         chain = " → ".join(f"{s['role']}: `{s['skill_name']}`" for s in wf["ordered_steps"])

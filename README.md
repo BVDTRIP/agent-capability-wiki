@@ -21,6 +21,31 @@ Local-first skill discovery, structured routing, an Obsidian-compatible knowledg
 
 </div>
 
+## Video walkthroughs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/demos/showcase-poster-dark.png">
+  <img src="docs/readme-assets/demos/showcase-poster-light.png" alt="CapWiki product showcase" width="100%">
+</picture>
+
+![Animated CapWiki teaser](docs/readme-assets/demos/showcase-preview.webp)
+
+Recorded demonstrations use an isolated synthetic catalog of 1,042 indexed skills, not a bundled skill library.
+The larger catalog also exposed a known out-of-domain ranking limitation: review candidates before loading them.
+
+| Walkthrough | Preview |
+| --- | --- |
+| Quick start | [![Quick start](docs/readme-assets/demos/01-quick-start.webp)](docs/readme-assets/demos/01-quick-start.webp) |
+| Skill discovery | [![Skill discovery](docs/readme-assets/demos/02-skill-discovery.webp)](docs/readme-assets/demos/02-skill-discovery.webp) |
+| Agent integration | [![Agent integration](docs/readme-assets/demos/03-agent-integration.webp)](docs/readme-assets/demos/03-agent-integration.webp) |
+| Graph navigation | [![Graph navigation](docs/readme-assets/demos/04-graph-navigation.webp)](docs/readme-assets/demos/04-graph-navigation.webp) |
+| Capability Wiki | [![Capability Wiki](docs/readme-assets/demos/05-capability-wiki.webp)](docs/readme-assets/demos/05-capability-wiki.webp) |
+| Skill memory | [![Skill memory](docs/readme-assets/demos/06-skill-memory.webp)](docs/readme-assets/demos/06-skill-memory.webp) |
+| Discovery Assist | [![Discovery Assist](docs/readme-assets/demos/07-discovery-assist.webp)](docs/readme-assets/demos/07-discovery-assist.webp) |
+| Dashboard | [![Dashboard](docs/readme-assets/demos/08-dashboard.webp)](docs/readme-assets/demos/08-dashboard.webp) |
+
+[GIF fallback](docs/readme-assets/demos/showcase-preview.gif) · [Media studio](docs/media-studio/README.md)
+
 ## Quickstart
 
 **Requirements:** Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). Install from GitHub; PyPI publication is pending.

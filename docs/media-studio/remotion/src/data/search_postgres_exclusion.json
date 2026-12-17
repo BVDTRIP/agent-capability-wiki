@@ -1,0 +1,63 @@
+{
+  "command": "capwiki search \"database schema migration rollback\" --context \"Python SQLAlchemy PostgreSQL\" --excluded mysql-schema-ops",
+  "returncode": 0,
+  "parsed": {
+    "query": "database schema migration rollback",
+    "client": "codex",
+    "scope": "task",
+    "retrieval_mode": "hybrid",
+    "provider": "local_hash",
+    "semantic_status": "used",
+    "abstained": false,
+    "memory_applied": false,
+    "items": [
+      {
+        "canonical_id": "skill::postgres-migration-safety",
+        "name": "postgres-migration-safety",
+        "description": "Design zero-downtime PostgreSQL schema migrations, lock timeouts, and safe rollback plans with SQLAlchemy or Alembic.",
+        "sha256": "c7f9a78071f3a9ea98a13ada79405873fbab8926203ac128eec9f879ebe96416",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.065574,
+        "memory_boost": 0.0,
+        "reason": "Dominio: database · match su scopo/when_to_use",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": "database"
+      },
+      {
+        "canonical_id": "skill::query-plan-profiler",
+        "name": "query-plan-profiler",
+        "description": "Interpret EXPLAIN ANALYZE execution plans, sequential scans, and composite index selectivity.",
+        "sha256": "b6356d9496714a71a689c1d628f0b2556bda61444248254dd1c554441860615a",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.04124,
+        "memory_boost": 0.0,
+        "reason": "Dominio: database · concetti (database)",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": "database"
+      },
+      {
+        "canonical_id": "skill::python-wheel-packaging",
+        "name": "python-wheel-packaging",
+        "description": "Package Python CLI tools with pyproject.toml, uv lockfiles, and clean isolated wheel smoke tests.",
+        "sha256": "22eb051434f60899031dc1cc09f3264a15ee22449d7dd87ac66d4932057b6b38",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.035067,
+        "memory_boost": 0.0,
+        "reason": "concetti (python)",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": null
+      }
+    ],
+    "requested": [],
+    "excluded": [
+      "mysql-schema-ops"
+    ],
+    "diagnostics": []
+  }
+}

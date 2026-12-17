@@ -1,0 +1,119 @@
+{
+  "command": "capwiki graph query \"testing\"",
+  "returncode": 0,
+  "stdout": "Graph: data/graphify-out/.graph-query-2pr1e1zq/graph.json (1141 nodes) | Traversal: BFS depth=2 | Start: ['Domain: testing', 'playwright-axe-testing'] | 36 nodes found\n\n[i] Complete answer over budget: all 36 nodes and 101 edges shown (~4271 tokens vs the requested ~2000-token budget). Edges are never dropped once every node fits, so this is already the full answer — raising --budget further will not shrink it. Use a smaller traversal depth or get_node for a specific symbol to reduce size instead.\n\nNODE Domain: testing [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE playwright-axe-testing [src=~/capwiki-demo/home/.codex/skills/playwright-axe-testing/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE benchmark-methodology [src=~/capwiki-demo/home/.gemini/skills/benchmark-methodology/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE ci-release-gate [src=~/capwiki-demo/home/.gemini/antigravity/skills/ci-release-gate/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE vite-bundle-optimizer [src=~/capwiki-demo/home/.codex/skills/vite-bundle-optimizer/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE flaky-test-quarantine [src=~/capwiki-demo/home/.codex/skills/flaky-test-quarantine/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE tdd-workflow [src=~/capwiki-demo/home/.codex/skills/tdd-workflow/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE a11y-aria-audit [src=~/capwiki-demo/home/.codex/skills/a11y-aria-audit/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE design-token-linter [src=~/capwiki-demo/home/.codex/skills/design-token-linter/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE i18n-string-extraction [src=~/capwiki-demo/home/.gemini/skills/i18n-string-extraction/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE pytest-isolation [src=~/capwiki-demo/home/.codex/skills/pytest-isolation/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE react-focus-management [src=~/capwiki-demo/home/.codex/skills/react-focus-management/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE Domain: frontend [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE css-layout-inspector [src=~/capwiki-demo/home/.codex/skills/css-layout-inspector/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE Domain: accessibility [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: isolation [src=data/active-skill-semantic-overlay.json loc=domain community=Isolation / Pulsar]\nNODE query-plan-profiler [src=~/capwiki-demo/home/.codex/skills/query-plan-profiler/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE code-review-triage [src=~/capwiki-demo/home/.gemini/skills/code-review-triage/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE secret-scanning-guard [src=~/capwiki-demo/home/.gemini/antigravity/skills/secret-scanning-guard/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE changelog-conventional [src=~/capwiki-demo/home/.gemini/skills/changelog-conventional/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE cli-ergonomics-review [src=~/capwiki-demo/home/.gemini/skills/cli-ergonomics-review/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE graphql-n-plus-one [src=~/capwiki-demo/home/.gemini/antigravity/skills/graphql-n-plus-one/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE git-worktree-isolation [src=~/capwiki-demo/home/.gemini/skills/git-worktree-isolation/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE python-wheel-packaging [src=~/capwiki-demo/home/.gemini/antigravity/skills/python-wheel-packaging/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE rust-cross-packaging [src=~/capwiki-demo/home/.gemini/antigravity/skills/rust-cross-packaging/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE Domain: performance [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE js-heap-profiler [src=~/capwiki-demo/home/.codex/skills/js-heap-profiler/SKILL.md loc=SKILL.md community=Accessibility / Audit]\nNODE Domain: ci [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: release [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: workflow [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: debugging [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: design [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: python [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: quality [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: react [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nNODE Domain: ux [src=data/active-skill-semantic-overlay.json loc=domain community=Accessibility / Audit]\nEDGE benchmark-methodology --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE ci-release-gate --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE flaky-test-quarantine --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE pytest-isolation --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE tdd-workflow --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE playwright-axe-testing --belongs_to_domain [EXTRACTED]--> Domain: accessibility\nEDGE playwright-axe-testing --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE benchmark-methodology --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE ci-release-gate --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE css-layout-inspector --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE design-token-linter --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE flaky-test-quarantine --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE i18n-string-extraction --shares_domain [INFERRED]--> playwright-axe-testing\nEDGE playwright-axe-testing --shares_domain [INFERRED]--> pytest-isolation\nEDGE playwright-axe-testing --shares_domain [INFERRED]--> react-focus-management\nEDGE playwright-axe-testing --shares_domain [INFERRED]--> tdd-workflow\nEDGE playwright-axe-testing --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE benchmark-methodology --belongs_to_domain [EXTRACTED]--> Domain: design\nEDGE benchmark-methodology --belongs_to_domain [EXTRACTED]--> Domain: performance\nEDGE benchmark-methodology --shares_domain [INFERRED]--> graphql-n-plus-one\nEDGE benchmark-methodology --shares_domain [INFERRED]--> query-plan-profiler\nEDGE ci-release-gate --belongs_to_domain [EXTRACTED]--> Domain: ci\nEDGE ci-release-gate --belongs_to_domain [EXTRACTED]--> Domain: release\nEDGE changelog-conventional --shares_domain [INFERRED]--> ci-release-gate\nEDGE ci-release-gate --shares_domain [INFERRED]--> rust-cross-packaging\nEDGE ci-release-gate --shares_domain [INFERRED]--> secret-scanning-guard\nEDGE flaky-test-quarantine --belongs_to_domain [EXTRACTED]--> Domain: ci\nEDGE flaky-test-quarantine --belongs_to_domain [EXTRACTED]--> Domain: debugging\nEDGE flaky-test-quarantine --shares_domain [INFERRED]--> js-heap-profiler\nEDGE flaky-test-quarantine --shares_domain [INFERRED]--> secret-scanning-guard\nEDGE pytest-isolation --belongs_to_domain [EXTRACTED]--> Domain: isolation\nEDGE pytest-isolation --belongs_to_domain [EXTRACTED]--> Domain: python\nEDGE pytest-isolation --shares_domain [INFERRED]--> python-wheel-packaging\nEDGE tdd-workflow --belongs_to_domain [EXTRACTED]--> Domain: quality\nEDGE tdd-workflow --belongs_to_domain [EXTRACTED]--> Domain: workflow\nEDGE code-review-triage --shares_domain [INFERRED]--> tdd-workflow\nEDGE git-worktree-isolation --shares_domain [INFERRED]--> tdd-workflow\nEDGE a11y-aria-audit --belongs_to_domain [EXTRACTED]--> Domain: react\nEDGE design-token-linter --belongs_to_domain [EXTRACTED]--> Domain: design\nEDGE i18n-string-extraction --belongs_to_domain [EXTRACTED]--> Domain: ux\nEDGE cli-ergonomics-review --shares_domain [INFERRED]--> i18n-string-extraction\nEDGE react-focus-management --belongs_to_domain [EXTRACTED]--> Domain: react\nEDGE vite-bundle-optimizer --belongs_to_domain [EXTRACTED]--> Domain: performance\nEDGE graphql-n-plus-one --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE query-plan-profiler --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE a11y-aria-audit --belongs_to_domain [EXTRACTED]--> Domain: accessibility\nEDGE react-focus-management --belongs_to_domain [EXTRACTED]--> Domain: accessibility\nEDGE secret-scanning-guard --belongs_to_domain [EXTRACTED]--> Domain: ci\nEDGE js-heap-profiler --belongs_to_domain [EXTRACTED]--> Domain: debugging\nEDGE a11y-aria-audit --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE css-layout-inspector --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE design-token-linter --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE i18n-string-extraction --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE react-focus-management --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE vite-bundle-optimizer --belongs_to_domain [EXTRACTED]--> Domain: frontend\nEDGE git-worktree-isolation --belongs_to_domain [EXTRACTED]--> Domain: isolation\nEDGE graphql-n-plus-one --belongs_to_domain [EXTRACTED]--> Domain: performance\nEDGE query-plan-profiler --belongs_to_domain [EXTRACTED]--> Domain: performance\nEDGE python-wheel-packaging --belongs_to_domain [EXTRACTED]--> Domain: python\nEDGE code-review-triage --belongs_to_domain [EXTRACTED]--> Domain: quality\nEDGE changelog-conventional --belongs_to_domain [EXTRACTED]--> Domain: release\nEDGE rust-cross-packaging --belongs_to_domain [EXTRACTED]--> Domain: release\nEDGE playwright-axe-testing --belongs_to_domain [EXTRACTED]--> Domain: testing\nEDGE cli-ergonomics-review --belongs_to_domain [EXTRACTED]--> Domain: ux\nEDGE code-review-triage --belongs_to_domain [EXTRACTED]--> Domain: workflow\nEDGE git-worktree-isolation --belongs_to_domain [EXTRACTED]--> Domain: workflow\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> css-layout-inspector\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> design-token-linter\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> i18n-string-extraction\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> react-focus-management\nEDGE a11y-aria-audit --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE benchmark-methodology --shares_domain [INFERRED]--> ci-release-gate\nEDGE benchmark-methodology --shares_domain [INFERRED]--> design-token-linter\nEDGE benchmark-methodology --shares_domain [INFERRED]--> flaky-test-quarantine\nEDGE benchmark-methodology --shares_domain [INFERRED]--> pytest-isolation\nEDGE benchmark-methodology --shares_domain [INFERRED]--> tdd-workflow\nEDGE benchmark-methodology --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE changelog-conventional --shares_domain [INFERRED]--> rust-cross-packaging\nEDGE ci-release-gate --shares_domain [INFERRED]--> flaky-test-quarantine\nEDGE ci-release-gate --shares_domain [INFERRED]--> pytest-isolation\nEDGE ci-release-gate --shares_domain [INFERRED]--> tdd-workflow\nEDGE cli-ergonomics-review --shares_domain [INFERRED]--> code-review-triage\nEDGE cli-ergonomics-review --shares_domain [INFERRED]--> python-wheel-packaging\nEDGE code-review-triage --shares_domain [INFERRED]--> git-worktree-isolation\nEDGE css-layout-inspector --shares_domain [INFERRED]--> design-token-linter\nEDGE css-layout-inspector --shares_domain [INFERRED]--> i18n-string-extraction\nEDGE css-layout-inspector --shares_domain [INFERRED]--> react-focus-management\nEDGE css-layout-inspector --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE design-token-linter --shares_domain [INFERRED]--> i18n-string-extraction\nEDGE design-token-linter --shares_domain [INFERRED]--> react-focus-management\nEDGE design-token-linter --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE flaky-test-quarantine --shares_domain [INFERRED]--> pytest-isolation\nEDGE flaky-test-quarantine --shares_domain [INFERRED]--> tdd-workflow\nEDGE git-worktree-isolation --shares_domain [INFERRED]--> secret-scanning-guard\nEDGE graphql-n-plus-one --shares_domain [INFERRED]--> query-plan-profiler\nEDGE i18n-string-extraction --shares_domain [INFERRED]--> react-focus-management\nEDGE i18n-string-extraction --shares_domain [INFERRED]--> vite-bundle-optimizer\nEDGE pytest-isolation --shares_domain [INFERRED]--> tdd-workflow\nEDGE python-wheel-packaging --shares_domain [INFERRED]--> rust-cross-packaging\nEDGE react-focus-management --shares_domain [INFERRED]--> vite-bundle-optimizer",
+  "stderr": "",
+  "navigation_mode": "graphify",
+  "node_count": 1141,
+  "edge_count": 4232,
+  "sample_edges": [
+    {
+      "source": "skill::a11y-aria-audit",
+      "target": "domain__accessibility",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::playwright-axe-testing",
+      "target": "domain__accessibility",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::react-focus-management",
+      "target": "domain__accessibility",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-backup",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-baseline",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-bootstrap",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-capacity",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-compatibility",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-configuration",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-decommission",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-deployment",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    },
+    {
+      "source": "skill::airflow-diagnostics",
+      "target": "domain__airflow",
+      "relation": "belongs_to_domain",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "weight": 1.0,
+      "_origin": "semantic"
+    }
+  ]
+}

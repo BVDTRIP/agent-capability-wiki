@@ -1,0 +1,61 @@
+{
+  "command": "capwiki search \"quantum fpga verilog synthesis bitstream\" --client codex",
+  "returncode": 0,
+  "parsed": {
+    "query": "quantum fpga verilog synthesis bitstream",
+    "client": "codex",
+    "scope": "task",
+    "retrieval_mode": "hybrid",
+    "provider": "local_hash",
+    "semantic_status": "used",
+    "abstained": false,
+    "memory_applied": false,
+    "items": [
+      {
+        "canonical_id": "skill::jaeger-capacity",
+        "name": "jaeger-capacity",
+        "description": "Operational capacity procedure for jaeger.",
+        "sha256": "6c6e98ff9e2323630cb2d5dd8ec5089fd704f722a112f5f0d177a2a387dec120",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.014063,
+        "memory_boost": 0.0,
+        "reason": "rilevanza contestuale FTS5",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": null
+      },
+      {
+        "canonical_id": "skill::couchbase-capacity",
+        "name": "couchbase-capacity",
+        "description": "Operational capacity procedure for couchbase.",
+        "sha256": "1b3671aaf3b3f19976fad882e677c888f170a5bd22c7ea4e7a53becefd44b28f",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.013846,
+        "memory_boost": 0.0,
+        "reason": "rilevanza contestuale FTS5",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": null
+      },
+      {
+        "canonical_id": "skill::argo-capacity",
+        "name": "argo-capacity",
+        "description": "Operational capacity procedure for argo.",
+        "sha256": "8a113d184aa246e05aa146b7612462f926dcaa1d4c7a3a8d8b5f628e11685bcd",
+        "tier": "hot",
+        "availability": "available",
+        "usable": true,
+        "score": 0.013433,
+        "memory_boost": 0.0,
+        "reason": "rilevanza contestuale FTS5",
+        "ranking_reason": "hybrid_rrf",
+        "matched_domain": null
+      }
+    ],
+    "requested": [],
+    "excluded": [],
+    "diagnostics": []
+  }
+}

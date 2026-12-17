@@ -1,0 +1,52 @@
+{
+  "command": "capwiki memory stats --suggest-promotions",
+  "feedback_result": {
+    "canonical_id": "skill::a11y-aria-audit",
+    "event": "selected",
+    "query": "accessibility aria keyboard contrast",
+    "content_sha256": "ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91",
+    "provenance": "observed",
+    "timestamp": "2026-12-16T22:37:18.055683+00:00",
+    "lifecycle_event": "outcome_positive",
+    "stage": "USAGE",
+    "skill": "skill::a11y-aria-audit",
+    "outcome": "used",
+    "tier": "unknown",
+    "task": "accessibility aria keyboard contrast",
+    "recorded_at": "2026-12-16T22:37:18.055683+00:00"
+  },
+  "stats": {
+    "events": 2,
+    "advisory": {
+      "mode": "advisory_only",
+      "window_days": 30,
+      "promote_threshold": 5,
+      "total_tracked_skills": 3,
+      "promote_to_hot": [],
+      "archive_from_hot": [],
+      "skills": [
+        {
+          "skill": "skill::a11y-aria-audit",
+          "tier": "codex_warm",
+          "recommended": 1,
+          "selected_used": 1,
+          "selected_ignored": 0
+        },
+        {
+          "skill": "skill::playwright-axe-testing",
+          "tier": "core",
+          "recommended": 1,
+          "selected_used": 0,
+          "selected_ignored": 0
+        },
+        {
+          "skill": "skill::react-focus-management",
+          "tier": "core",
+          "recommended": 1,
+          "selected_used": 0,
+          "selected_ignored": 0
+        }
+      ]
+    }
+  }
+}

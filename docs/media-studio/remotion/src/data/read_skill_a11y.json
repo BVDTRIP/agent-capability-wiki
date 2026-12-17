@@ -1,0 +1,25 @@
+{
+  "tool": "read_skill",
+  "identifier": "skill::a11y-aria-audit",
+  "content_sha256": "ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91",
+  "text": "# a11y-aria-audit\n- canonical_id: `skill::a11y-aria-audit`\n- content_sha256: `ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91`\n- source: `codex_warm`\n- path: `~/capwiki-demo/home/.codex/skills/a11y-aria-audit/SKILL.md`\n\n---\r\nname: a11y-aria-audit\r\ndescription: \"Audit keyboard navigation, ARIA roles, focus traps, and WCAG 2.2 AA color contrast in React and web UIs.\"\r\ntags: [accessibility, aria, wcag, react, frontend]\r\n---\r\n\r\n# Accessibility & ARIA Audit\r\n\r\nVerify WCAG 2.2 AA compliance before shipping UI components.\r\n\r\n## Checklist\r\n1. Verify logical Tab / Shift+Tab order and visible focus rings.\r\n2. Confirm interactive controls expose accessible names and ARIA states.\r\n3. Check text contrast >= 4.5:1 and non-text UI contrast >= 3:1.\r\n4. Run automated axe-core checks on rendered DOM snapshots.\r\n",
+  "structuredContent": {
+    "run": {
+      "id": "load-1797460638047",
+      "query": "read_skill(a11y-aria-audit)",
+      "state": "loaded",
+      "backend": "capability-wiki",
+      "latencyMs": 1,
+      "items": [
+        {
+          "name": "a11y-aria-audit",
+          "provenance": "CODEX_",
+          "state": "loaded",
+          "reason": "Caricata in contesto (585 byte)",
+          "canonicalId": "skill::a11y-aria-audit",
+          "contentSha256": "ce97c611f2b8a6a8e9a4d1962f8c37aa1a636c905f544833d859618acef33e91"
+        }
+      ]
+    }
+  }
+}

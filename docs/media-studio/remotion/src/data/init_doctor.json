@@ -1,0 +1,85 @@
+{
+  "command": "capwiki doctor",
+  "returncode": 0,
+  "parsed": {
+    "status": "ok",
+    "instance": "~/capwiki-demo/instance",
+    "lint": {
+      "files_checked": 1045,
+      "broken_links_count": 0,
+      "broken_links": []
+    },
+    "ingestion": {
+      "ready_versions": 0,
+      "pending_versions": 0
+    },
+    "curation_queue": {
+      "db_path": "~/capwiki-demo/instance/output/phase0-queue.sqlite",
+      "total": 1042,
+      "pending": 0,
+      "pending_update": 0,
+      "in_progress": 0,
+      "active_batches": [],
+      "done": 1042,
+      "failed": 0,
+      "by_kind": {
+        "skill": 1042
+      },
+      "recent_checkpoints": [
+        {
+          "batch_id": "batch-20261216T223702-cc912f05",
+          "committed_at": "2026-12-16T22:37:02.517460+00:00",
+          "total": 42,
+          "done": 42,
+          "failed": 0
+        },
+        {
+          "batch_id": "batch-20261216T223700-b2cbc054",
+          "committed_at": "2026-12-16T22:37:01.496268+00:00",
+          "total": 200,
+          "done": 200,
+          "failed": 0
+        },
+        {
+          "batch_id": "batch-20261216T223659-eaa04595",
+          "committed_at": "2026-12-16T22:37:00.076955+00:00",
+          "total": 200,
+          "done": 200,
+          "failed": 0
+        },
+        {
+          "batch_id": "batch-20261216T223658-71fa80c8",
+          "committed_at": "2026-12-16T22:36:58.709659+00:00",
+          "total": 200,
+          "done": 200,
+          "failed": 0
+        },
+        {
+          "batch_id": "batch-20261216T223656-bb0a4ed0",
+          "committed_at": "2026-12-16T22:36:57.284048+00:00",
+          "total": 200,
+          "done": 200,
+          "failed": 0
+        },
+        {
+          "batch_id": "batch-20261216T223654-18d4b085",
+          "committed_at": "2026-12-16T22:36:55.619805+00:00",
+          "total": 200,
+          "done": 200,
+          "failed": 0
+        }
+      ]
+    },
+    "runtimes_detected": [
+      "antigravity",
+      "codex",
+      "gemini_cli",
+      "cursor"
+    ],
+    "semantic_provider_active": "local_hash",
+    "semantic_providers_available": [
+      "local_hash"
+    ]
+  },
+  "stdout": "{\n  \"status\": \"ok\",\n  \"instance\": \"~/capwiki-demo/instance\",\n  \"lint\": {\n    \"files_checked\": 1045,\n    \"broken_links_count\": 0,\n    \"broken_links\": []\n  },\n  \"ingestion\": {\n    \"ready_versions\": 0,\n    \"pending_versions\": 0\n  },\n  \"curation_queue\": {\n    \"db_path\": \"~/capwiki-demo/instance//output//phase0-queue.sqlite\",\n    \"total\": 1042,\n    \"pending\": 0,\n    \"pending_update\": 0,\n    \"in_progress\": 0,\n    \"active_batches\": [],\n    \"done\": 1042,\n    \"failed\": 0,\n    \"by_kind\": {\n      \"skill\": 1042\n    },\n    \"recent_checkpoints\": [\n      {\n        \"batch_id\": \"batch-20261216T223702-cc912f05\",\n        \"committed_at\": \"2026-12-16T22:37:02.517460+00:00\",\n        \"total\": 42,\n        \"done\": 42,\n        \"failed\": 0\n      },\n      {\n        \"batch_id\": \"batch-20261216T223700-b2cbc054\",\n        \"committed_at\": \"2026-12-16T22:37:01.496268+00:00\",\n        \"total\": 200,\n        \"done\": 200,\n        \"failed\": 0\n      },\n      {\n        \"batch_id\": \"batch-20261216T223659-eaa04595\",\n        \"committed_at\": \"2026-12-16T22:37:00.076955+00:00\",\n        \"total\": 200,\n        \"done\": 200,\n        \"failed\": 0\n      },\n      {\n        \"batch_id\": \"batch-20261216T223658-71fa80c8\",\n        \"committed_at\": \"2026-12-16T22:36:58.709659+00:00\",\n        \"total\": 200,\n        \"done\": 200,\n        \"failed\": 0\n      },\n      {\n        \"batch_id\": \"batch-20261216T223656-bb0a4ed0\",\n        \"committed_at\": \"2026-12-16T22:36:57.284048+00:00\",\n        \"total\": 200,\n        \"done\": 200,\n        \"failed\": 0\n      },\n      {\n        \"batch_id\": \"batch-20261216T223654-18d4b085\",\n        \"committed_at\": \"2026-12-16T22:36:55.619805+00:00\",\n        \"total\": 200,\n        \"done\": 200,\n        \"failed\": 0\n      }\n    ]\n  },\n  \"runtimes_detected\": [\n    \"antigravity\",\n    \"codex\",\n    \"gemini_cli\",\n    \"cursor\"\n  ],\n  \"semantic_provider_active\": \"local_hash\",\n  \"semantic_providers_available\": [\n    \"local_hash\"\n  ]\n}"
+}

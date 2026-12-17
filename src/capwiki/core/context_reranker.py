@@ -146,6 +146,27 @@ BILINGUAL_EXPANSIONS: dict[str, tuple[str, ...]] = {
     # Video & Media
     "ricrea": ("recreate", "reverse", "rebuild", "replicate", "video"),
     "replica": ("replicate", "reverse", "copy", "remake", "video"),
+    "produzione": ("production", "produce", "create", "editing", "render"),
+    "montaggio": ("editing", "montage", "production", "video"),
+    # Universal IT modality verbs (all domains)
+    "crea": ("create", "build", "produce", "author"),
+    "creare": ("create", "build", "produce", "author"),
+    "sviluppa": ("develop", "build", "implement", "create"),
+    "costruisci": ("build", "create", "implement", "design"),
+    "scrivi": ("write", "author", "draft", "create"),
+    "pubblicare": ("publish", "upload", "post", "distribute"),
+    "pubblica": ("publish", "upload", "post", "distribute"),
+    "condividi": ("share", "publish", "post", "social"),
+    "promuovi": ("promote", "marketing", "publish", "campaign"),
+    "scannerizzare": ("scan", "scrape", "extract", "url"),
+    "estrai": ("extract", "scrape", "parse", "ingest"),
+    "scarica": ("download", "fetch", "scrape", "extract"),
+    "trascrivere": ("transcribe", "transcript", "subtitles", "caption"),
+    "riassumere": ("summarize", "summary", "understand"),
+    "riassumi": ("summarize", "summary", "digest", "understand"),
+    "comprendi": ("understand", "comprehend", "summarize", "analyze"),
+    "rilascia": ("release", "deploy", "packaging"),
+    "monitora": ("monitor", "monitoring", "alert", "observability"),
     # Security
     "sicurezza": ("security", "hardening", "vulnerabilities", "audit"),
     "dipendenze": ("dependencies", "supply", "chain", "packages"),
@@ -315,6 +336,57 @@ INCOMPATIBLE_DOMAINS: dict[str, frozenset[str]] = {
     "backend-api": frozenset({"media-creative"}),
 }
 
+# Universal orthogonal intent modalities across ALL 12 domains (code, UI, DB, API, docs, media, security, devops, agents)
+INTENT_MODALITIES: dict[str, frozenset[str]] = {
+    "produce": frozenset({
+        "create", "produce", "production", "author", "authoring", "build", "make", "edit",
+        "editing", "render", "rendering", "animate", "animation", "compose", "motion",
+        "design", "generate", "filmmaking", "storyboard", "montage", "craft", "implement",
+        "write", "writing", "direct", "directing", "develop", "architect", "model",
+        "prototype", "scaffold", "draft", "mix", "master", "photograph", "illustrate",
+    }),
+    "publish": frozenset({
+        "publish", "publishing", "publisher", "upload", "uploader", "post", "posting",
+        "distribute", "syndicate", "share", "schedule", "social", "channel", "marketing",
+        "monetize", "promote", "campaign", "broadcast", "seo", "newsletter", "crosspost",
+        "repurpose", "outreach", "growth", "tweet", "thread",
+    }),
+    "ingest_analyze": frozenset({
+        "scrape", "scraping", "scraper", "crawl", "crawler", "spider", "extract", "extraction",
+        "extractor", "download", "downloader", "fetch", "url", "urls", "transcript", "transcribe",
+        "transcription", "summarize", "summarizer", "summary", "caption", "subtitles",
+        "scan", "scanner", "understand", "comprehend", "ingest", "watch", "clipper",
+        "digest", "recap", "harvest", "ocr", "parse", "parser",
+    }),
+    "debug_audit": frozenset({
+        "debug", "debugging", "diagnose", "troubleshoot", "troubleshooting", "fix", "bug",
+        "leak", "audit", "auditor", "vulnerability", "lint", "verify", "verification",
+        "test", "testing", "qa", "inspect", "profile", "benchmark",
+    }),
+    "ops_deploy": frozenset({
+        "deploy", "deployment", "release", "packaging", "installer", "ci", "cd", "docker",
+        "kubernetes", "infra", "monitor", "monitoring", "backup", "migrate", "migration",
+        "observability", "alert", "hosting",
+    }),
+}
+
+INCOMPATIBLE_MODALITIES: dict[str, frozenset[str]] = {
+    "produce": frozenset({"publish", "ingest_analyze"}),
+    "publish": frozenset({"produce", "ingest_analyze", "debug_audit"}),
+    "ingest_analyze": frozenset({"produce", "publish", "ops_deploy"}),
+    "debug_audit": frozenset({"publish"}),
+    "ops_deploy": frozenset({"publish", "ingest_analyze"}),
+}
+
+
+def _detect_modalities(tokens: set[str] | list[str]) -> set[str]:
+    stemmed = _stem_set(tokens)
+    found: set[str] = set()
+    for mod, vocab in INTENT_MODALITIES.items():
+        if any(w in stemmed or _stem_lite(w) in stemmed for w in vocab):
+            found.add(mod)
+    return found
+
 # Discovery prior: Skill Recovery / Capability Wiki exists to recover NON-ACTIVE capabilities
 # (`COLD`, `AWESOME`, on-demand `WARM` / external catalog skills) that are NOT already injected into the
 # agent's active system prompt. Client namespace tier (`client_tier`) is kept ONLY for homonym deduplication
@@ -370,6 +442,7 @@ class TaskContext:
     expanded_terms: list[str] = field(default_factory=list)
     primary_domains: list[tuple[str, float]] = field(default_factory=list)
     intent_actions: set[str] = field(default_factory=set)
+    intent_modalities: set[str] = field(default_factory=set)
     mentioned_anchors: set[str] = field(default_factory=set)
     has_technical_signal: bool = False
 
@@ -448,6 +521,7 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
         "query", "migrate", "rewrite", "route", "recreate", "replicate",
     }
     intent_actions = {t for t in expanded if _stem_lite(t) in {_stem_lite(a) for a in action_vocab}}
+    intent_modalities = _detect_modalities(expanded)
 
     has_tech = bool(primary_domains or mentioned_anchors or len(intent_actions) >= 1)
     return TaskContext(
@@ -457,6 +531,7 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
         expanded_terms=expanded,
         primary_domains=primary_domains,
         intent_actions=intent_actions,
+        intent_modalities=intent_modalities,
         mentioned_anchors=mentioned_anchors,
         has_technical_signal=has_tech,
     )
@@ -537,6 +612,8 @@ def build_semantic_profile(
     )
 
     canonical_domains = _infer_profile_domains(core_profile_tokens, raw_domains)
+    slug_modalities = sorted(_detect_modalities(slug_tokens))
+    intent_modalities = sorted(_detect_modalities(slug_tokens | set(_tokenize(f"{sum_text} {wtu_text}"))))
 
     return {
         "summary": sum_text,
@@ -547,6 +624,8 @@ def build_semantic_profile(
         "when_not_to_use": wntu_text,
         "capabilities": cap_text,
         "anchor_terms": anchors,
+        "slug_modalities": slug_modalities,
+        "intent_modalities": intent_modalities,
     }
 
 
@@ -674,6 +753,30 @@ def score_candidate(task_ctx: TaskContext, item: dict[str, Any]) -> tuple[float,
     if len(task_ctx.core_terms) >= 2 and specific_hits <= 1.05 and not (anchors & task_ctx.mentioned_anchors):
         single_word_penalty = -7.5
 
+    # 6. Universal Intent Modality Gate (produce vs publish vs ingest_analyze vs debug_audit vs ops_deploy)
+    modality_delta = 0.0
+    if task_ctx.intent_modalities:
+        raw_slug_mods = profile.get("slug_modalities")
+        raw_cand_mods = profile.get("intent_modalities")
+        cand_slug_mods = set(raw_slug_mods) if raw_slug_mods is not None else _detect_modalities(name_tokens)
+        cand_mods = set(raw_cand_mods) if raw_cand_mods is not None else _detect_modalities(name_tokens | sum_tokens | wtu_tokens)
+
+        disallowed: set[str] = set()
+        for tm in task_ctx.intent_modalities:
+            disallowed.update(INCOMPATIBLE_MODALITIES.get(tm, frozenset()))
+        disallowed -= task_ctx.intent_modalities
+
+        slug_conflicts = cand_slug_mods & disallowed
+        body_conflicts = cand_mods & disallowed
+        shared_mods = cand_mods & task_ctx.intent_modalities
+
+        if slug_conflicts and not (anchors & task_ctx.mentioned_anchors):
+            modality_delta -= 16.0
+        elif body_conflicts and not shared_mods and not (anchors & task_ctx.mentioned_anchors):
+            modality_delta -= 9.5
+        elif shared_mods:
+            modality_delta += 5.5
+
     total_utility = (
         lexical_base
         + discovery_boost
@@ -683,6 +786,7 @@ def score_candidate(task_ctx: TaskContext, item: dict[str, Any]) -> tuple[float,
         + anchor_delta
         + wntu_penalty
         + single_word_penalty
+        + modality_delta
     )
 
     # Build concise, honest Italian reason for UI / Markdown surfaces

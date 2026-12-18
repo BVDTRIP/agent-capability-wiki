@@ -213,6 +213,15 @@ def test_discovery_feedback_revision_contract(tmp_path, monkeypatch):
         assert feedback["content_sha256"] == digest
         recalled = search_skills(query=query, client="codex").structured_content["run"]["items"][0]
         assert recalled["provenance"] == "MEM" and recalled["contentSha256"] == digest
+        assert recalled["canonicalId"] == args["skill"]
+        assert recalled["canonicalSource"] == "router"
+        result = search_skills(queries=[{"query": query}, {"query": query}], limit=1, client="codex")
+        first, second = result.structured_content["run"]["groups"]
+        assert first["items"] == [recalled] and second["items"] == []
+        assert "ID dal router" in result.content[0].text
+        assert str(tmp_path) not in result.content[0].text + repr(result.structured_content)
+        excluded = search_skills(query=query, excluded=[args["skill"]], client="codex")
+        assert not any(i["canonicalId"] == args["skill"] for i in excluded.structured_content["run"]["items"])
         missing = search_skills(query="", requested=["no-such-fixture"], client="codex").structured_content["run"]["items"][0]
         assert not missing.get("contentSha256")
         source.write_text(source.read_text(encoding="utf-8") + "\nChanged", encoding="utf-8")

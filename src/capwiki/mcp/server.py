@@ -12,7 +12,7 @@ import hashlib
 import os
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -27,7 +27,7 @@ from capwiki.mcp.activity_presenter import normalize_router_payload, render_mark
 from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
 from capwiki.core.feedback import lifecycle_usage_record, recall_memory_skills, record_usage_event
 from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
-from capwiki.core.registry import Registry
+from capwiki.core.registry import Registry, normalized
 from capwiki.core.retrieval import _match_tier, route_structured, verified_skill_binding
 from capwiki.core.wiki_index import WikiIndex
 
@@ -94,12 +94,16 @@ def _registry_skill_id(match):
     return ""
 
 
-def _resolve_memory(reg, items):
+def _resolve_memory(reg, items, index=None):
     """Do not attribute name-only feedback to an arbitrary variant."""
     resolved = []
     for item in items:
         if item.get("canonical_id"):
             resolved.append(item)
+            continue
+        if index is not None:
+            bindings = index.get(normalized(item["name"]), [])
+            resolved.append({**item, "possible_ids": {m["canonical_id"] for m in bindings}})
             continue
         matches = reg.resolve([item["name"]])[0].get("matches", [])
         if len(matches) > 1:
@@ -110,13 +114,15 @@ def _resolve_memory(reg, items):
     return resolved
 
 
-def _memory_exclusions(reg, excluded):
+def _memory_exclusions(reg, excluded, index=None):
     # Recall runs outside retrieval, so apply registry aliases there too.
     names = {name.casefold() for name in excluded if "::" not in name}
     ids = {name for name in excluded if "::" in name}
     for name in excluded:
         if name in ids:
             continue
+        if index is not None:
+            ids.update(m["canonical_id"] for m in index.get(normalized(name), []))
         for match in reg.resolve([name])[0].get("matches", []):
             if cid := _registry_skill_id(match):
                 ids.add(cid)
@@ -136,31 +142,38 @@ def _allowed_memory(items, blocked):
 
 
 def group_candidates(groups: list[list[dict]], limits: list[int]) -> list[list[dict]]:
-    """Reserve explicit decisions before limiting additional suggestions."""
+    """Reserve explicit decisions and bind memory hints only within their group."""
     variants = {}
     for group in groups:
         for item in group:
             if item.get("canonical_id") and item.get("name"):
-                variants.setdefault(item["name"].casefold(), set()).add(item["canonical_id"])
-    hints = set()
+                variants.setdefault(item["name"].strip().casefold(), set()).add(item["canonical_id"])
     seen = set()
     result = []
     for group, limit in zip(groups, limits, strict=True):
+        local = {
+            (item["name"].strip().casefold(), item["canonical_id"]): item
+            for item in group
+            if item.get("canonical_id") and item.get("source") == "router"
+            and item.get("content_sha256") and "status" not in item
+        }
         selected = []
         count = 0
         for item in group:
             cid = item.get("canonical_id")
-            key = ("id", cid) if cid else ("name", item.get("name", "").strip().casefold())
+            name = item.get("name", "").strip().casefold()
+            if not cid and item.get("source") == "memory" and name in variants:
+                candidates = variants[name] | set(item.get("possible_ids", ()))
+                if len(candidates) != 1:
+                    continue
+                cid = next(iter(candidates))
+                candidate = local.get((name, cid))
+                if candidate is None:
+                    continue
+                item = {**candidate, "source": "memory", "canonical_source": "router", "state": "memory_recall"}
+            key = ("id", cid) if cid else ("name", name)
             if "status" not in item:
                 if count >= limit or key in seen or not key[1]:
-                    continue
-                name = item.get("name", "").casefold()
-                if not cid and item.get("source") == "memory":
-                    candidates = variants.get(name, set())
-                    if len(candidates) > 1 or any(("id", candidate) in seen for candidate in candidates):
-                        continue
-                    hints.add(name)
-                elif name in hints:
                     continue
                 count += 1
             seen.add(key)
@@ -179,6 +192,7 @@ def _to_ui_item(it: dict[str, Any]) -> dict[str, Any]:
         "matchedDomain": it.get("matched_domain"),
         **({"status": it["status"]} if "status" in it else {}),
         "canonicalId": it.get("canonical_id", ""),
+        **({"canonicalSource": it["canonical_source"]} if "canonical_source" in it else {}),
         "contentSha256": it.get("content_sha256") if it.get("canonical_id") else None,
     }
 
@@ -200,12 +214,17 @@ def _search_activity(query, context, requested, excluded, limit, client, fusion,
                        if client == "codex" else load_antigravity_catalog())
             payload = {"task": query, "requested": requested, "excluded": excluded,
                        "discover_additional": True, "context": context}
-            raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
-                                   limit=limit, client_catalog=catalog, dedup=False)
-            blocked = _memory_exclusions(reg, list(dict.fromkeys([*excluded, *raw.get("excluded", [])])))
-            memory_items = recall_memory_skills(VAULT, query, limit=1 if scope == "task" else 2, context=context)
-            # Legacy recall is advisory; the configured route owns verified memory and revisions.
-            memory_items = _allowed_memory(_resolve_memory(reg, memory_items), blocked)
+            # Share the route's verified bindings with recall. Registry labels alone
+            # can differ from canonical IDs even for a single unambiguous skill.
+            indexed = (VAULT / "output/phase0-canonical-inventory.json").is_file()
+            with closing(WikiIndex(VAULT, reg, catalog)) if indexed else nullcontext() as index:
+                if index is not None:
+                    index.ensure()
+                raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
+                                       limit=limit, client_catalog=catalog, dedup=False, wiki_index=index)
+                blocked = _memory_exclusions(reg, list(dict.fromkeys([*excluded, *raw.get("excluded", [])])), index)
+                hints = recall_memory_skills(VAULT, query, limit=1 if scope == "task" else 2, context=context)
+                memory_items = _allowed_memory(_resolve_memory(reg, hints, index), blocked)
     raw["backend_used"] = "capability-wiki"
     activity = normalize_router_payload(raw, query=query, memory_items=memory_items)
     if scope == "task":

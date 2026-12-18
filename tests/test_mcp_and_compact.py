@@ -126,6 +126,9 @@ class McpAndCompactTests(unittest.TestCase):
         self.assertEqual(items[0]["name"], "simple-helper")
         self.assertEqual(items[0]["provenance"], "MEM")
         self.assertEqual(items[0]["state"], "memory_recall")
+        self.assertEqual(items[0]["canonicalId"], "skill::antigravity_active/simple-helper")
+        self.assertNotIn("canonicalSource", items[0])
+        self.assertIsNone(items[0]["contentSha256"])
         self.assertIn("simple-helper", res.content[0].text)
 
     def test_telemetry_guard(self):

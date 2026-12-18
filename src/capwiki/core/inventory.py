@@ -55,7 +55,7 @@ def refresh(registry, *, roots=None, catalogs=None, policy=None, strict=False):
 
 def compute_fingerprint(roots=ROOTS, catalogs=CATALOGS):
     """Fast deterministic fingerprint of skill roots and catalog files for automatic refresh detection."""
-    fp = {"roots": {}, "catalogs": {}}
+    fp = {"roots": {}, "catalogs": {}, "source_rules": 1}
     for label, root in roots:
         p = Path(root)
         try:

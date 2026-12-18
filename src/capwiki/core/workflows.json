@@ -2,37 +2,6 @@
   "version": 2,
   "workflows": [
     {
-      "id": "debugging-and-regression",
-      "trigger_keywords": ["debug", "bug", "errore", "fallisce", "root cause", "test failure", "diagnosi", "regression"],
-      "max_skills_per_step": 1,
-      "steps": [
-        {"role": "diagnosi", "skill_name": "systematic-debugging"},
-        {"role": "riproduzione-e-fix-tdd", "skill_name": "test-driven-development"},
-        {"role": "verifica-evidenze", "skill_name": "verification-before-completion"}
-      ]
-    },
-    {
-      "id": "plan-and-execute",
-      "trigger_keywords": ["piano", "pianifica", "progetta", "implementation plan", "brainstorm", "nuova feature", "spec"],
-      "max_skills_per_step": 1,
-      "steps": [
-        {"role": "esplorazione-requisiti", "skill_name": "brainstorming"},
-        {"role": "piano-dettagliato", "skill_name": "writing-plans"},
-        {"role": "esecuzione-piano", "skill_name": "executing-plans"},
-        {"role": "verifica-finale", "skill_name": "verification-before-completion"}
-      ]
-    },
-    {
-      "id": "code-review-and-merge",
-      "trigger_keywords": ["code review", "revisione codice", "merge branch", "chiudi branch", "pull request", "pr review"],
-      "max_skills_per_step": 1,
-      "steps": [
-        {"role": "richiesta-review", "skill_name": "requesting-code-review"},
-        {"role": "gestione-feedback", "skill_name": "receiving-code-review"},
-        {"role": "integrazione-branch", "skill_name": "finishing-a-development-branch"}
-      ]
-    },
-    {
       "id": "codebase-architecture-audit",
       "trigger_keywords": ["architettura", "knowledge graph", "grafo", "dipendenze", "codebase audit", "esplora codebase"],
       "max_skills_per_step": 1,

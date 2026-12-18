@@ -9,6 +9,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from capwiki.core.source_policy_superpowers import excluded_identifier, excluded_path, excluded_record
 
 SOURCE_PRIORITY = {
     "antigravity_active": 10,
@@ -113,9 +114,11 @@ def build_canonical_inventory(vault: Path) -> dict:
         db = sqlite3.connect(inv_db_path)
         db.row_factory = sqlite3.Row
         try:
-            skill_rows = [dict(r) for r in db.execute("SELECT * FROM skills")]
-            diag_rows = [dict(r) for r in db.execute("SELECT * FROM diagnostics")]
-            cat_rows = [dict(r) for r in db.execute("SELECT * FROM catalog_entries")]
+            skill_rows = [dict(r) for r in db.execute("SELECT * FROM skills") if not excluded_record(dict(r))]
+            diag_rows = [dict(r) for r in db.execute("SELECT * FROM diagnostics") if not excluded_path(r["path"])]
+            cat_rows = [dict(r) for r in db.execute("SELECT * FROM catalog_entries") if not any(
+                excluded_path(r[key]) for key in ("declared_path", "resolved_path")
+            )]
             alias_rows = [dict(r) for r in db.execute("SELECT * FROM aliases")]
         finally:
             db.close()
@@ -348,6 +351,8 @@ def build_canonical_inventory(vault: Path) -> dict:
             if not isinstance(table, dict):
                 continue
             for raw_name, status in sorted(table.items()):
+                if kind == "plugin" and excluded_identifier(f"plugin:{raw_name}"):
+                    continue
                 k = _norm_key(raw_name)
                 if not k:
                     continue

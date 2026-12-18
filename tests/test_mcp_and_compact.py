@@ -39,7 +39,7 @@ class McpAndCompactTests(unittest.TestCase):
             vault.mkdir()
             roots = [("antigravity_active", skills_root)]
             with patch("capwiki.mcp.server.VAULT", vault), patch("capwiki.core.inventory.ROOTS", roots), patch("capwiki.core.inventory.CATALOGS", []), patch("capwiki.core.wiki_index.ROOTS", roots):
-                q = "write detailed implementation plan before editing code"
+                q = "render video mp4 with hyperframes and color grade"
                 res_task = search_skills(query=q, scope="task")
                 md_task = res_task.content[0].text
                 self.assertLessEqual(len(res_task.structured_content["run"]["items"]), 3)
@@ -50,8 +50,8 @@ class McpAndCompactTests(unittest.TestCase):
                 res_plan = search_skills(query=q, scope="plan")
                 md_plan = res_plan.content[0].text
                 self.assertLessEqual(len(res_plan.structured_content["run"]["items"]), 5)
-                self.assertIn("Workflow `plan-and-execute`", md_plan)
-                self.assertIn("piano-dettagliato: `writing-plans`", md_plan)
+                self.assertIn("Workflow `video-production-pipeline`", md_plan)
+                self.assertIn("creazione-video: `make-a-video`", md_plan)
                 self.assertIn("workflow", res_plan.structured_content["run"])
 
     def test_read_skill_and_resource_safety(self):

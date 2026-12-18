@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.client_inventory import resolve_resource, resource_kind
 from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates, score_candidate
 from capwiki.core.native_retrieval import blend, search
@@ -197,9 +198,9 @@ def recommendations(registry, documents, query, limit, context=""):
             "name, description, summary, page UNINDEXED, "
             "tokenize = 'porter unicode61 remove_diacritics 2')"
         )
-        rows = registry.db.execute("SELECT name, description, path FROM skills")
+        rows = registry.db.execute("SELECT name, description, path, plugin FROM skills")
         records = {(row["name"], row["description"]) for row in rows
-                   if registry.available_path(row["path"])}
+                   if not excluded_record(dict(row)) and registry.available_path(row["path"])}
         connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", sorted(records))
         connection.executemany(
             "INSERT INTO search VALUES (?, ?, ?, ?)",

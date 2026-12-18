@@ -18,26 +18,13 @@ const FALLBACK_SCENARIOS: Record<string, { label: string; runs: SkillDiscoveryRu
     runs: [
       {
         id: "run-1",
-        query: "scrivi un piano di implementazione dettagliato prima di toccare codice",
+        query: "verifica l’accessibilità da tastiera dell’interfaccia",
         state: "used",
         backend: "capability-wiki",
         latencyMs: 164,
         items: [
-          { name: "writing-plans", provenance: "PLUGIN", state: "used", reason: "Piano strutturato pre-codice (superpowers)" },
-          { name: "executing-plans", provenance: "WARM", state: "loaded", reason: "Alias IT: piano di implementazione" },
-          { name: "memoria-ia-locale", provenance: "MEM", state: "memory_recall", reason: "Contesto di sessione collegato" },
-          { name: "brainstorming", provenance: "PLUGIN", state: "candidate", reason: "Complementare dal workflow plan-and-execute" },
+          { name: "web-accessibility", provenance: "WARM", state: "used", reason: "Controllo di focus, navigazione da tastiera e contrasto" },
         ],
-        workflow: {
-          pattern: "plan-and-execute",
-          maxSkillsPerStep: 1,
-          steps: [
-            { role: "1. requisiti", skillName: "brainstorming", matched: false },
-            { role: "2. piano", skillName: "writing-plans", matched: true },
-            { role: "3. esegui", skillName: "executing-plans", matched: true },
-            { role: "4. verifica", skillName: "verification-before-completion", matched: false },
-          ],
-        },
       },
     ],
   },

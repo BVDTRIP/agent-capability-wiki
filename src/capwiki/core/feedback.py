@@ -69,6 +69,8 @@ def list_stage(vault, stage):
 
 def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task="", recorded_at=None):
     """Record router exposure (`recommended`) separately from real usage (`selected`)."""
+    if excluded_legacy_feedback(skill):
+        return {"skipped": True, "reason": "excluded_skill_source"}
     event_norm = (event or "").strip().lower()
     outcome_norm = (outcome or "").strip().lower()
     if event_norm not in VALID_EVENTS:
@@ -117,7 +119,7 @@ def advisory_report(vault, *, days=30, promote_threshold=5, hot_skills=()):
     stats = {}
     for rec in list_stage(vault, "USAGE"):
         skill = (rec.get("skill") or "").strip()
-        if not skill:
+        if not skill or excluded_legacy_feedback(skill) or excluded_identifier(rec.get("canonical_id")):
             continue
         try:
             ts = datetime.fromisoformat(rec["recorded_at"].replace("Z", "+00:00"))
@@ -164,6 +166,7 @@ def advisory_report(vault, *, days=30, promote_threshold=5, hot_skills=()):
     }
 
 
+from capwiki.core.source_policy_superpowers import excluded_identifier, excluded_legacy_feedback
 from capwiki.core.context_reranker import FUNCTION_STOPWORDS, LOW_SPECIFICITY_TOKENS, classify_task_context
 
 GENERIC_MEMORY_STOPWORDS = (
@@ -214,7 +217,8 @@ def recall_memory_skills(vault, query, *, days=30, limit=2, validate=None, conte
         if rec.get("event") != "selected" or rec.get("outcome", "") == "ignored":
             continue
         skill = (rec.get("skill") or "").strip()
-        if not skill:
+        if (not skill or excluded_identifier(skill) or excluded_identifier(rec.get("canonical_id"))
+                or (validate is None and excluded_legacy_feedback(skill))):
             continue
         try:
             ts = datetime.fromisoformat(rec["recorded_at"].replace("Z", "+00:00"))

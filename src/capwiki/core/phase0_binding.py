@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.registry import normalized
 
 
@@ -20,6 +21,7 @@ class CanonicalInventory:
         items = []
         if path is not None and path.is_file():
             items = json.loads(path.read_text(encoding="utf-8-sig"))["items"]
+        items = [item for item in items if not excluded_record(item)]
         counts = Counter(item["canonical_id"] for item in items)
         self.duplicate_ids = sorted(cid for cid, count in counts.items() if count > 1)
         self.items = {item["canonical_id"]: item for item in items

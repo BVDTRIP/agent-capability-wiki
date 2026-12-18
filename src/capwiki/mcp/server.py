@@ -27,6 +27,7 @@ from capwiki.mcp.activity_presenter import normalize_router_payload, render_mark
 from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
 from capwiki.core.feedback import lifecycle_usage_record, recall_memory_skills, record_usage_event
 from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
+from capwiki.core.source_policy_superpowers import excluded_identifier
 from capwiki.core.registry import Registry, normalized
 from capwiki.core.retrieval import _match_tier, route_structured, verified_skill_binding
 from capwiki.core.wiki_index import WikiIndex
@@ -327,6 +328,8 @@ def search_skills(
 
 def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] | None, str, str | None]:
     ident = (identifier or "").strip()
+    if excluded_identifier(ident):
+        return None, "", "Skill is unavailable in CapWiki."
     if not ident or ".." in ident or "\\" in ident or (":" in ident and "::" not in ident):
         return None, "", f"Invalid skill identifier (path traversal blocked): {identifier!r}"
 

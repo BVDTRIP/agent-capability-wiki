@@ -13,6 +13,7 @@ from capwiki.core.context_reranker import (
     rerank_candidates,
 )
 from capwiki.core.inventory import ROOTS
+from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
 from capwiki.core.phase0_inventory import CLIENT_TABLES, _norm_key, client_revision
 from capwiki.core.phase0_schema import _parse_frontmatter
@@ -27,7 +28,7 @@ AREAS = {
     "synthesis": "synthesis",
 }
 
-SCHEMA_VERSION = "v3-porter-contextual"
+SCHEMA_VERSION = "v3-porter-contextual-source-policy"
 SEARCH_COLUMNS = ("name", "aliases", "summary", "when_to_use", "domains", "capabilities", "body", "carbon", "graph")
 SEARCH_DDL = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5("
@@ -359,6 +360,8 @@ class WikiIndex:
         if page is None:
             return None
         fields = json.loads(row["metadata"])
+        if excluded_record(fields):
+            return None
         item = self.inventory.match_card(fields) if "canonical_id" in fields else None
         if item and self.db.execute(
             "SELECT count(*) FROM pages WHERE canonical_id=?", (row["canonical_id"],)

@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from capwiki.core.catalog_parser import parse_catalog_markdown
+from capwiki.core.source_policy_superpowers import excluded_identifier, excluded_link, excluded_path, excluded_record
 from capwiki.core.source_policy import is_reparse_point
 
 
@@ -226,6 +227,8 @@ class Registry:
                     if skill_file is None:
                         continue
                     path = skill_file
+                    if excluded_link(path):
+                        continue
                     if policy is not None:
                         state = policy.status(path)
                         if state in {"unsafe", "revoked"}:
@@ -243,6 +246,8 @@ class Registry:
                         if source == "plugin_cache" and len(rel) >= 6 and rel[3] == "skills"
                         else ("", "")
                     )
+                    if excluded_identifier(f"plugin:{plugin}"):
+                        continue
                     try:
                         before = path.stat()
                         content = path.read_bytes()
@@ -300,7 +305,7 @@ class Registry:
 
             existing_by_path = {
                 str(Path(row["path"]).absolute()).casefold(): dict(row)
-                for row in self.db.execute("SELECT * FROM skills")
+                for row in self.db.execute("SELECT * FROM skills") if not excluded_record(dict(row))
             }
             existing_by_real = {}
             for row in existing_by_path.values():
@@ -323,6 +328,8 @@ class Registry:
                     if policy is not None and not declared.is_absolute():
                         declared = Path(catalog_path).parent / declared
                     declared = declared.absolute() if policy is not None else declared
+                    if excluded_link(declared):
+                        continue
                     declared_str = str(declared)
                     key = normalized(item["catalog_name"])
                     short_key = normalized(item["short_name"])
@@ -434,11 +441,14 @@ class Registry:
         return cov
 
     def available_path(self, path):
-        return (self.policy is None or self.policy.status(path) == "available") and Path(path).is_file()
+        return (self.policy is None or self.policy.status(path) == "available") and Path(path).is_file() and not excluded_path(path)
 
     def resolve(self, requested):
         results = []
         for raw in requested:
+            if excluded_identifier(raw):
+                results.append({"requested": raw, "status": "NOT_FOUND", "matches": []})
+                continue
             namespace, sep, name = raw.partition(":")
             if not sep:
                 name, namespace = namespace, ""
@@ -453,7 +463,7 @@ class Registry:
                 dict(row) for row in self.db.execute(
                     "SELECT * FROM skills WHERE key=? ORDER BY plugin DESC, source, path",
                     (norm_key,),
-                ) if self.available_path(row["path"])
+                ) if not excluded_record(dict(row)) and not excluded_link(row["path"]) and self.available_path(row["path"])
             ]
             # Fallback to catalog aliases (strict: never strip an explicit namespace)
             if not rows:
@@ -469,7 +479,7 @@ class Registry:
                         dict(row) for row in self.db.execute(
                             f"SELECT * FROM skills WHERE path IN ({placeholders}) ORDER BY plugin DESC, source, path",
                             alias_paths,
-                        ) if self.available_path(row["path"])
+                        ) if not excluded_record(dict(row)) and not excluded_link(row["path"]) and self.available_path(row["path"])
                     ]
             for row in rows:
                 row["marketplace"] = marketplace(row)

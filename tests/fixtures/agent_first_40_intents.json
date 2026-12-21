@@ -1,0 +1,633 @@
+{
+  "schema_version": "agent-first-eval-v1",
+  "description": "Self-contained synthetic benchmark: 36 competing skills (including close distractors) and 40 held-out bilingual intents (10 dev / 30 verify) across 5 categories with zero dev/verify intent leakage.",
+  "catalog": {
+    "postgres-query-tuning": {
+      "description": "Analyze PostgreSQL EXPLAIN plans, vacuum stats, B-tree/GIN indexes, and slow relational SQL queries.",
+      "wiki_summary": "Ottimizzazione query SQL PostgreSQL, piani EXPLAIN ANALYZE, indici B-tree/GIN, autovacuum, lock e prestazioni database relazionali Postgres.",
+      "aliases": ["pg-tuning", "postgres-perf"]
+    },
+    "mysql-innodb-tuning": {
+      "description": "Tune MySQL InnoDB buffer pool, lock waits, deadlocks, binlog replication lag, and slow query logs.",
+      "wiki_summary": "Ottimizzazione MySQL e motore InnoDB: buffer pool, deadlock, binlog, replica lenta e analisi slow query log.",
+      "aliases": ["mysql-perf", "innodb-tuning"]
+    },
+    "redis-cache-ops": {
+      "description": "Operate Redis caching layers, TTL expiration policies, eviction tuning, cluster failover, and hot key diagnostics.",
+      "wiki_summary": "Gestione cache Redis, TTL, scadenza chiavi, eviction LRU/LFU, persistenza RDB/AOF e troubleshooting hot key.",
+      "aliases": ["redis-ops", "cache-ttl"]
+    },
+    "sqlite-fts-search": {
+      "description": "Build and tune SQLite FTS5 full-text indexes, BM25 ranking queries, WAL mode concurrency, and PRAGMA tuning.",
+      "wiki_summary": "Ricerca full-text SQLite FTS5, ranking BM25, indicizzazione testuale locale, modalità WAL e tuning PRAGMA.",
+      "aliases": ["fts5-tuning", "sqlite-search"]
+    },
+    "prisma-schema-migrate": {
+      "description": "Design Prisma ORM schemas, generate safe database migrations, resolve drift, and seed relational environments.",
+      "wiki_summary": "Migrazioni schema Prisma ORM, gestione drift, generazione client e modellazione tabelle relazionali.",
+      "aliases": ["prisma-migrate", "orm-migrations"]
+    },
+    "js-heap-leak-debug": {
+      "description": "Diagnose JavaScript and Node.js memory leaks using V8 heap snapshots, detached DOM retainers, and GC allocation timelines.",
+      "wiki_summary": "Debug memory leak JavaScript e Node.js tramite heap snapshot V8, retainer chain, oggetti DOM staccati e profiling garbage collector.",
+      "aliases": ["node-heap-debug", "js-memory-leak"]
+    },
+    "linux-kernel-oom-debug": {
+      "description": "Investigate Linux kernel OOM killer events via dmesg, cgroup memory limits, slabinfo, and vmstat pressure metrics.",
+      "wiki_summary": "Analisi eventi OOM killer del kernel Linux: log dmesg, limiti cgroup, slabinfo, swap e pressione memoria di sistema operativo.",
+      "aliases": ["kernel-oom", "dmesg-oom"]
+    },
+    "obsidian-vault-memory": {
+      "description": "Organize persistent knowledge inside an Obsidian vault with wikilinks, backlinks, tags, and structured frontmatter notes.",
+      "wiki_summary": "Memoria persistente in vault Obsidian: collegamenti interni wikilink, backlink, note evergreen e metadati YAML.",
+      "aliases": ["obsidian-memory", "vault-notes"]
+    },
+    "markdown-note-format": {
+      "description": "Clean, format, and normalize Markdown documents, heading hierarchies, tables, callouts, and frontmatter blocks.",
+      "wiki_summary": "Formattazione e normalizzazione documenti Markdown, gerarchia titoli, tabelle, callout e blocchi frontmatter.",
+      "aliases": ["md-format", "note-formatter"]
+    },
+    "notebooklm-source-qa": {
+      "description": "Query curated NotebookLM research notebooks, ground answers in uploaded sources, and summarize saved citations.",
+      "wiki_summary": "Interrogazione fonti salvate in notebook di ricerca NotebookLM, citazioni verificate, riassunti documentali e Q&A basato su sorgenti.",
+      "aliases": ["nlm-qa", "source-grounded-qa"]
+    },
+    "makepad-ui-studio": {
+      "description": "Build cross-platform Rust GUI applications and custom GPU shader widgets with the Makepad framework.",
+      "wiki_summary": "Sviluppo interfacce grafiche Rust con framework Makepad, widget shader GPU e layout reattivi live-design.",
+      "aliases": ["makepad-rust", "makepad-gui"]
+    },
+    "desktop-app-packaging": {
+      "description": "Package desktop applications into signed installers, MSI/DMG/AppImage bundles, auto-updaters, and release artifacts.",
+      "wiki_summary": "Pacchettizzazione app desktop multipiattaforma: installer firmati MSI, DMG, AppImage, auto-update e distribuzione release.",
+      "aliases": ["desktop-installer", "app-bundling"]
+    },
+    "mobile-touch-ui": {
+      "description": "Design native mobile touch interactions, gesture navigation, bottom sheets, safe areas, and thumb-friendly tap targets.",
+      "wiki_summary": "Interfacce mobili native: gesture touch, navigazione a pollice, bottom sheet, safe area e dimensioni tap target iOS/Android.",
+      "aliases": ["mobile-gestures", "touch-ux"]
+    },
+    "web-a11y-audit": {
+      "description": "Audit web accessibility (WCAG), ARIA roles, screen reader announcements, keyboard focus traps, and color contrast ratios.",
+      "wiki_summary": "Audit accessibilità web WCAG e a11y: ruoli ARIA, screen reader, navigazione tastiera, focus ring e contrasto colori.",
+      "aliases": ["wcag-audit", "accessibility-web"]
+    },
+    "css-theme-tokens": {
+      "description": "Architect CSS custom properties, semantic design tokens, dark/light theming palettes, and typography scales.",
+      "wiki_summary": "Gestione design token CSS, variabili custom properties, temi chiaro/scuro, palette semantiche e scale tipografiche.",
+      "aliases": ["design-tokens", "css-theming"]
+    },
+    "figma-component-sync": {
+      "description": "Synchronize Figma variables, component variants, auto-layout specs, and iconography handoff into frontend repositories.",
+      "wiki_summary": "Sincronizzazione token e varianti componenti Figma, auto-layout e handoff asset grafici verso il codice frontend.",
+      "aliases": ["figma-handoff", "figma-tokens"]
+    },
+    "flutter-widget-layout": {
+      "description": "Build responsive Flutter Dart widget trees, Material/Cupertino adaptive layouts, and state-driven mobile screens.",
+      "wiki_summary": "Sviluppo interfacce mobili Flutter/Dart, alberi widget adattivi Material e Cupertino, layout responsivi multipiattaforma.",
+      "aliases": ["flutter-ui", "dart-widgets"]
+    },
+    "react-lcp-perf": {
+      "description": "Optimize React Core Web Vitals, Largest Contentful Paint, code splitting, image preloading, and hydration bottlenecks.",
+      "wiki_summary": "Ottimizzazione prestazioni React e Core Web Vitals: Largest Contentful Paint (LCP), preloading asset, bundle splitting e idratazione.",
+      "aliases": ["lcp-react", "cwv-optimize"]
+    },
+    "seo-content-review": {
+      "description": "Audit website SEO metadata, canonical URLs, structured schema markup, sitemap indexing, and organic search ranking factors.",
+      "wiki_summary": "Revisione SEO e posizionamento organico: meta tag, URL canonical, structured data, sitemap e leggibilità motori di ricerca.",
+      "aliases": ["seo-audit", "search-ranking"]
+    },
+    "code-diff-review": {
+      "description": "Review pull request code diffs for correctness bugs, maintainability, edge cases, typing safety, and test coverage.",
+      "wiki_summary": "Revisione codice su pull request e diff: individuazione bug logici, edge case, manutenibilità, sicurezza tipi e qualità dei test.",
+      "aliases": ["pr-review", "diff-audit"]
+    },
+    "dependency-supply-audit": {
+      "description": "Audit package lockfiles for vulnerable transitive dependencies, typosquatting risks, license compliance, and supply chain pinning.",
+      "wiki_summary": "Audit sicurezza supply chain delle dipendenze: lockfile, pacchetti transitivi vulnerabili, licenze e pinning versioni.",
+      "aliases": ["supply-chain-audit", "lockfile-scan"]
+    },
+    "owasp-sast-scan": {
+      "description": "Run static application security testing (SAST) checks for OWASP Top 10 injection, XSS, SSRF, and unsafe deserialization.",
+      "wiki_summary": "Scansione statica SAST per vulnerabilità OWASP Top 10: SQL injection, XSS, SSRF, deserializzazione insicura e hardening codice.",
+      "aliases": ["sast-owasp", "static-sec-scan"]
+    },
+    "oauth-session-debug": {
+      "description": "Troubleshoot OAuth2/OIDC login flows, PKCE challenges, JWT expiry, refresh token rotation, and callback state mismatches.",
+      "wiki_summary": "Debug flussi autenticazione OAuth2 e OIDC: token JWT scaduti, rotazione refresh token, PKCE e redirect di sessione.",
+      "aliases": ["oidc-debug", "oauth-flow"]
+    },
+    "cookie-samesite-audit": {
+      "description": "Inspect HTTP Cookie/Set-Cookie headers, SameSite/Secure/HttpOnly attributes, Partitioned flags, and 401/403 redirect loops.",
+      "wiki_summary": "Verifica header HTTP cookie, attributi SameSite, Secure, HttpOnly, loop redirect 401/403 e persistenza sessione browser.",
+      "aliases": ["cookie-headers", "samesite-debug"]
+    },
+    "rest-api-design": {
+      "description": "Design RESTful HTTP endpoints, OpenAPI contracts, status codes, idempotency keys, pagination, and error envelopes.",
+      "wiki_summary": "Progettazione endpoint REST API, specifiche OpenAPI, codici HTTP, paginazione, idempotenza e contratti JSON.",
+      "aliases": ["openapi-design", "http-api"]
+    },
+    "graphql-schema-design": {
+      "description": "Design GraphQL schemas, typed resolvers, cursor pagination, federation subgraphs, and N+1 dataloader batching.",
+      "wiki_summary": "Progettazione schema GraphQL: tipi, resolver, paginazione cursor, federation e ottimizzazione N+1 con dataloader.",
+      "aliases": ["graphql-api", "gql-schema"]
+    },
+    "pytest-tdd-workflow": {
+      "description": "Practice red-green-refactor TDD with pytest fixtures, parametrized assertions, mocking boundaries, and regression tests.",
+      "wiki_summary": "Workflow TDD red-green-refactor con pytest: fixture isolate, test unitari parametrizzati, asserzioni e test di regressione.",
+      "aliases": ["pytest-tdd", "unit-tdd"]
+    },
+    "cypress-e2e-testing": {
+      "description": "Author and debug Cypress end-to-end browser tests, network stubs, custom commands, and flaky selector retries.",
+      "wiki_summary": "Test end-to-end browser con Cypress: stub di rete, selettori resilienti, comandi custom e debug test instabili.",
+      "aliases": ["cypress-e2e", "cy-tests"]
+    },
+    "playwright-visual-qa": {
+      "description": "Run Playwright multi-viewport browser checks, screenshot diff visual regression, trace viewer analysis, and cross-browser QA.",
+      "wiki_summary": "QA visuale con Playwright: confronto screenshot multipiattaforma, visual regression, viewport multipli e analisi trace viewer.",
+      "aliases": ["visual-regression", "pw-qa"]
+    },
+    "git-worktree-flow": {
+      "description": "Manage parallel Git worktrees, isolated checkout folders, shared object stores, and clean worktree pruning.",
+      "wiki_summary": "Gestione branch paralleli con Git worktree isolati, directory di lavoro separate e pulizia worktree.",
+      "aliases": ["worktrees", "parallel-git"]
+    },
+    "branch-release-finish": {
+      "description": "Finalize development branches after tests pass by choosing merge, rebase, squash PR, tag creation, and cleanup steps.",
+      "wiki_summary": "Chiusura branch di sviluppo e rilascio dopo i test verdi: merge, rebase, squash PR, tag versione e pulizia branch.",
+      "aliases": ["finish-branch", "release-merge"]
+    },
+    "docker-container-build": {
+      "description": "Write optimized multi-stage Dockerfiles, shrink container image layers, configure BuildKit caching, and run local compose stacks.",
+      "wiki_summary": "Build immagini container Docker multi-stage, caching layer BuildKit, riduzione dimensioni e configurazione compose.",
+      "aliases": ["dockerfile-opt", "container-build"]
+    },
+    "k8s-pod-troubleshoot": {
+      "description": "Diagnose Kubernetes CrashLoopBackOff pods, readiness probes, OOMKilled restarts, PVC mounts, and ingress routing failures.",
+      "wiki_summary": "Troubleshooting pod Kubernetes: CrashLoopBackOff, probe liveness/readiness, restart, volumi PVC e routing ingress.",
+      "aliases": ["k8s-debug", "pod-crash"]
+    },
+    "cicd-pipeline-audit": {
+      "description": "Audit CI/CD workflows, GitHub Actions caching, deployment gates, artifact provenance, and build step failure bottlenecks.",
+      "wiki_summary": "Audit pipeline CI/CD e deployment automatizzato: workflow GitHub Actions, cache, gate di rilascio e colli di bottiglia.",
+      "aliases": ["ci-audit", "pipeline-ops"]
+    },
+    "cron-job-scheduler": {
+      "description": "Create and debug recurring cron schedules, background automation jobs, retry jitter, timezone handling, and missed-run alerts.",
+      "wiki_summary": "Pianificazione job cron ricorrenti e automazioni in background: espressioni cron, fusi orari, retry e monitoraggio esecuzioni mancate.",
+      "aliases": ["scheduled-jobs", "cron-automation"]
+    },
+    "sentry-error-triage": {
+      "description": "Triage runtime Sentry errors, stacktraces, release regressions, user impact tags, and issue grouping alerts.",
+      "wiki_summary": "Triage errori runtime su Sentry: stacktrace, regressioni per release, eventi impattati e raggruppamento issue.",
+      "aliases": ["sentry-triage", "runtime-errors"]
+    }
+  },
+  "intents": [
+    {
+      "id": "dev-simple-01",
+      "split": "dev",
+      "category": "simple",
+      "lang": "en",
+      "query": "Shrink multi-stage Dockerfile layers and improve container image build caching",
+      "context": "Backend microservice containerization",
+      "expected": ["docker-container-build"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-simple-02",
+      "split": "dev",
+      "category": "simple",
+      "lang": "it",
+      "query": "Interroga le fonti salvate nel notebook di ricerca e riassumi le citazioni principali",
+      "context": "Ricerca documentale NotebookLM",
+      "expected": ["notebooklm-source-qa"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-nomatch-01",
+      "split": "dev",
+      "category": "no_match",
+      "lang": "en",
+      "query": "Bake a sourdough country loaf with wild starter hydration ratios and crust steam timing",
+      "context": "Home bread baking",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-nomatch-02",
+      "split": "dev",
+      "category": "no_match",
+      "lang": "it",
+      "query": "Prepara un itinerario enogastronomico di due giorni tra cantine e agriturismi in Toscana",
+      "context": "Viaggio personale weekend",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-neardup-01",
+      "split": "dev",
+      "category": "near_duplicate",
+      "lang": "en",
+      "query": "Read PostgreSQL EXPLAIN ANALYZE output and tune slow GIN indexes and vacuum settings",
+      "context": "PostgreSQL 16 analytics database",
+      "expected": ["postgres-query-tuning"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-neardup-02",
+      "split": "dev",
+      "category": "near_duplicate",
+      "lang": "it",
+      "query": "Verifica accessibilità web WCAG con ruoli ARIA, navigazione da tastiera e contrasto colori",
+      "context": "Frontend HTML web app",
+      "expected": ["web-a11y-audit"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-multi-01",
+      "split": "dev",
+      "category": "multi_domain",
+      "lang": "en",
+      "query": "Create a Prisma schema migration for invoices and write pytest TDD unit tests first",
+      "context": "Python and TypeScript monorepo",
+      "expected": ["prisma-schema-migrate", "pytest-tdd-workflow"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-multi-02",
+      "split": "dev",
+      "category": "multi_domain",
+      "lang": "it",
+      "query": "Debugga cookie SameSite su redirect 401 e verifica la rotazione token OAuth nella sessione",
+      "context": "Web app con autenticazione OIDC",
+      "expected": ["cookie-samesite-audit", "oauth-session-debug"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "dev-excl-01",
+      "split": "dev",
+      "category": "exclusion_ambiguity",
+      "lang": "en",
+      "query": "Review the pull request code diff for edge-case bugs without doing SEO content review",
+      "context": "Web repository code review",
+      "expected": ["code-diff-review"],
+      "acceptable": [],
+      "excluded": ["seo-content-review"]
+    },
+    {
+      "id": "dev-excl-02",
+      "split": "dev",
+      "category": "exclusion_ambiguity",
+      "lang": "it",
+      "query": "Prepara installer desktop firmati MSI e DMG per il rilascio evitando Makepad",
+      "context": "Distribuzione app desktop multipiattaforma",
+      "expected": ["desktop-app-packaging"],
+      "acceptable": [],
+      "excluded": ["makepad-ui-studio"]
+    },
+
+    {
+      "id": "ver-simple-01",
+      "split": "verify",
+      "category": "simple",
+      "lang": "en",
+      "query": "Fix Redis cache TTL expiration policy and diagnose hot key eviction spikes",
+      "context": "Production caching tier",
+      "expected": ["redis-cache-ops"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-simple-02",
+      "split": "verify",
+      "category": "simple",
+      "lang": "it",
+      "query": "Configura un job cron ricorrente schedulato in background ogni mattina con retry",
+      "context": "Automazione giornaliera report",
+      "expected": ["cron-job-scheduler"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-simple-03",
+      "split": "verify",
+      "category": "simple",
+      "lang": "en",
+      "query": "Design GraphQL schema types, cursor pagination, and dataloader batching for N+1 queries",
+      "context": "API schema architecture",
+      "expected": ["graphql-schema-design"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-simple-04",
+      "split": "verify",
+      "category": "simple",
+      "lang": "it",
+      "query": "Gestisci branch paralleli con Git worktree isolati e pulizia delle cartelle temporanee",
+      "context": "Sviluppo multi-branch locale",
+      "expected": ["git-worktree-flow"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-simple-05",
+      "split": "verify",
+      "category": "simple",
+      "lang": "en",
+      "query": "Sync Figma component variants and auto-layout variables into the frontend repository",
+      "context": "Design system handoff",
+      "expected": ["figma-component-sync"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-simple-06",
+      "split": "verify",
+      "category": "simple",
+      "lang": "it",
+      "query": "Esegui triage errori runtime e stacktrace su Sentry per individuare la regressione della release",
+      "context": "Monitoraggio produzione",
+      "expected": ["sentry-error-triage"],
+      "acceptable": [],
+      "excluded": []
+    },
+
+    {
+      "id": "ver-nomatch-01",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "en",
+      "query": "Plan a three-day alpine hiking loop in the Dolomites with mountain hut overnight stops",
+      "context": "Outdoor trekking trip",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-nomatch-02",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "it",
+      "query": "Spiega la differenza tra stato patrimoniale consolidato e conto economico trimestrale",
+      "context": "Contabilità aziendale generale",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-nomatch-03",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "en",
+      "query": "Tune acoustic guitar bridge saddle tension and fretboard relief for warmer tone",
+      "context": "Musical instrument maintenance",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-nomatch-04",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "it",
+      "query": "Organizza la tabella dei posti a sedere degli ospiti e il menù del ricevimento di nozze",
+      "context": "Evento privato familiare",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-nomatch-05",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "en",
+      "query": "Diagnose a leaking kitchen sink drain trap and replace the rubber slip-joint gasket",
+      "context": "Household plumbing repair",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-nomatch-06",
+      "split": "verify",
+      "category": "no_match",
+      "lang": "it",
+      "query": "Aggiorna l'indice cartaceo dei capitoli e la bibliografia stampata della tesi di laurea",
+      "context": "Redazione accademica su carta",
+      "expected": [],
+      "acceptable": [],
+      "excluded": []
+    },
+
+    {
+      "id": "ver-neardup-01",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "en",
+      "query": "Tune MySQL InnoDB buffer pool sizing, resolve row deadlocks, and catch up binlog replication lag",
+      "context": "MySQL 8 production replica",
+      "expected": ["mysql-innodb-tuning"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-neardup-02",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "it",
+      "query": "Analizza dmesg, limiti cgroup e slabinfo per processi terminati dall'OOM killer del kernel Linux",
+      "context": "Server Linux Ubuntu in produzione",
+      "expected": ["linux-kernel-oom-debug"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-neardup-03",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "en",
+      "query": "Build custom GPU shader widgets and live-design layouts inside the Makepad Rust GUI framework",
+      "context": "Rust native desktop tool",
+      "expected": ["makepad-ui-studio"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-neardup-04",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "it",
+      "query": "Progetta gesture touch, bottom sheet, safe area e tap target ergonomici su app mobile nativa",
+      "context": "UI mobile iOS e Android",
+      "expected": ["mobile-touch-ui"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-neardup-05",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "en",
+      "query": "Audit website meta tags, canonical URLs, XML sitemaps, and organic search ranking markup",
+      "context": "Marketing site visibility",
+      "expected": ["seo-content-review"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-neardup-06",
+      "split": "verify",
+      "category": "near_duplicate",
+      "lang": "it",
+      "query": "Organizza collegamenti interni wikilink, backlink e note persistenti dentro il vault Obsidian",
+      "context": "Base di conoscenza locale Obsidian",
+      "expected": ["obsidian-vault-memory"],
+      "acceptable": [],
+      "excluded": []
+    },
+
+    {
+      "id": "ver-multi-01",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "en",
+      "query": "Optimize React Largest Contentful Paint hydration and refactor CSS theme tokens for dark mode",
+      "context": "Web storefront frontend",
+      "expected": ["react-lcp-perf", "css-theme-tokens"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-multi-02",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "it",
+      "query": "Controlla vulnerabilità supply chain nelle dipendenze lockfile ed esegui scansione statica OWASP SAST",
+      "context": "Hardening sicurezza prima del rilascio",
+      "expected": ["dependency-supply-audit", "owasp-sast-scan"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-multi-03",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "en",
+      "query": "Diagnose Kubernetes CrashLoopBackOff pods and audit the CI/CD GitHub Actions deployment pipeline",
+      "context": "Cluster release failure",
+      "expected": ["k8s-pod-troubleshoot", "cicd-pipeline-audit"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-multi-04",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "it",
+      "query": "Scrivi test end-to-end Cypress con stub di rete e confronta screenshot visual regression con Playwright",
+      "context": "Suite QA browser frontend",
+      "expected": ["cypress-e2e-testing", "playwright-visual-qa"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-multi-05",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "en",
+      "query": "Tune SQLite FTS5 BM25 search queries and normalize extracted Markdown note formatting",
+      "context": "Local knowledge search engine",
+      "expected": ["sqlite-fts-search", "markdown-note-format"],
+      "acceptable": [],
+      "excluded": []
+    },
+    {
+      "id": "ver-multi-06",
+      "split": "verify",
+      "category": "multi_domain",
+      "lang": "it",
+      "query": "Progetta endpoint REST API OpenAPI e chiudi il branch di sviluppo dopo i test verdi per il rilascio",
+      "context": "Servizio backend pronto per merge",
+      "expected": ["rest-api-design", "branch-release-finish"],
+      "acceptable": [],
+      "excluded": []
+    },
+
+    {
+      "id": "ver-excl-01",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "en",
+      "query": "Investigate growing Node.js heap snapshots and detached DOM retainers without Linux kernel OOM",
+      "context": "Web runtime memory leak",
+      "expected": ["js-heap-leak-debug"],
+      "acceptable": [],
+      "excluded": ["linux-kernel-oom-debug"]
+    },
+    {
+      "id": "ver-excl-02",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "it",
+      "query": "Ottimizza query SQL lente, indici e piani relazionali del database senza MySQL",
+      "context": "Ottimizzazione backend relazionale",
+      "expected": ["postgres-query-tuning"],
+      "acceptable": [],
+      "excluded": ["mysql-innodb-tuning"]
+    },
+    {
+      "id": "ver-excl-03",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "en",
+      "query": "Debug memory retention leaks in JavaScript runtime without Obsidian vault memory notes",
+      "context": "Browser profiling session",
+      "expected": ["js-heap-leak-debug"],
+      "acceptable": [],
+      "excluded": ["obsidian-vault-memory"]
+    },
+    {
+      "id": "ver-excl-04",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "it",
+      "query": "Costruisci schermate mobili adattive con alberi widget Flutter senza Makepad",
+      "context": "App mobile multipiattaforma",
+      "expected": ["flutter-widget-layout"],
+      "acceptable": [],
+      "excluded": ["makepad-ui-studio"]
+    },
+    {
+      "id": "ver-excl-05",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "en",
+      "query": "Run multi-viewport browser screenshot comparison for visual regression without Cypress",
+      "context": "Automated browser QA",
+      "expected": ["playwright-visual-qa"],
+      "acceptable": [],
+      "excluded": ["cypress-e2e-testing"]
+    },
+    {
+      "id": "ver-excl-06",
+      "split": "verify",
+      "category": "exclusion_ambiguity",
+      "lang": "it",
+      "query": "Esegui revisione qualità del codice su diff e pull request evitando review SEO",
+      "context": "Quality gate repository web",
+      "expected": ["code-diff-review"],
+      "acceptable": [],
+      "excluded": ["seo-content-review"]
+    }
+  ]
+}

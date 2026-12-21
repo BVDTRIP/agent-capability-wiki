@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +36,44 @@ SYSTEM_META: dict[str, dict[str, str]] = {
 }
 
 
-def _truncate(text: str, max_len: int = 180) -> str:
+_TRIGGER_CLAUSE_RE = re.compile(
+    r"\b(?:use\s+when|use\s+for|whenever|triggers\s+on|trigger\s+when|best\s+for|usa\s+quando|usa\s+per)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.;])\s+|\n+")
+
+
+def _truncate_preserving_trigger(text: str, max_len: int = 180) -> str:
     clean = " ".join((text or "").split())
     if len(clean) <= max_len:
         return clean
-    return clean[: max_len - 1].rstrip() + "…"
+    if max_len <= 0:
+        return ""
+    parts = [" ".join(seg.split()) for seg in _SENTENCE_SPLIT_RE.split(text or "")]
+    parts = [p for p in parts if p]
+    trigger_idxs = [i for i, p in enumerate(parts) if _TRIGGER_CLAUSE_RE.search(p)]
+    if trigger_idxs:
+        # Pack trigger sentence(s) first while whole; fall back if even the first exceeds limit.
+        ordered = [parts[i] for i in trigger_idxs] + [
+            p for i, p in enumerate(parts) if i not in trigger_idxs
+        ]
+        if len(ordered[0]) <= max_len:
+            out = ordered[0]
+            for seg in ordered[1:]:
+                if len(out) + 1 + len(seg) <= max_len:
+                    out = f"{out} {seg}"
+                elif max_len - len(out) > 2:
+                    avail = max_len - len(out) - 2  # space + ellipsis
+                    out = f"{out} {seg[:avail].rstrip()}…"
+                    break
+                else:
+                    break
+            return out
+    return clean[: max(0, max_len - 1)].rstrip() + "…"
+
+
+def _truncate(text: str, max_len: int = 180) -> str:
+    return _truncate_preserving_trigger(text, max_len)
 
 
 def _fallback_wiki_summary(wiki_page: str) -> str:
@@ -78,6 +112,35 @@ def _infer_tier(canonical_id: str) -> str:
     if "cold" in cid or "awesome" in cid:
         return "COLD"
     return "CORE"
+
+
+def protected_memory_merge(router_groups, memory_groups, memory_limits):
+    """Add dedicated MEM slots after ALL router groups are selected.
+
+    The router projection is unchanged, including explicit statuses and homonyms.
+    An adaptive memory item requires a canonical ID and cannot claim a router name.
+    """
+    result = [list(group) for group in router_groups]
+    ids = {it.get("canonical_id") for group in router_groups for it in group
+           if it.get("canonical_id")}
+    names = {(it.get("name") or "").strip().casefold()
+             for group in router_groups for it in group}
+    for selected, memory, limit in zip(result, memory_groups, memory_limits, strict=True):
+        count = 0
+        for row in memory:
+            if count >= limit:
+                break
+            cid, name = row.get("canonical_id"), (row.get("name") or "").strip().casefold()
+            if not cid or not name or cid in ids or name in names:
+                continue
+            normalized = normalize_router_payload({}, memory_items=[row])["items"]
+            if not normalized:
+                continue
+            selected.append(normalized[0])
+            ids.add(cid)
+            names.add(name)
+            count += 1
+    return result
 
 
 def normalize_router_payload(
@@ -170,6 +233,11 @@ def normalize_router_payload(
             "canonical_id": mem.get("canonical_id", ""),
             "content_sha256": mem.get("content_sha256"),
             "possible_ids": mem.get("possible_ids", ()),
+            **({"memory_evidence": {k: mem[k] for k in (
+                "memory_score", "implicit_component", "explicit_component", "matching_tasks",
+                "positive_feedback", "negative_feedback", "implicit_count", "mean_similarity",
+                "source_revision", "half_life_days", "window_days",
+            ) if k in mem}} if "memory_score" in mem else {}),
         })
 
     # 3. Router recommendations
@@ -220,7 +288,12 @@ def normalize_router_payload(
     is_fallback = payload.get("backend_used") == "legacy-fallback" or any(
         isinstance(d, dict) and "UNAVAILABLE" in str(d.get("status", "")) for d in diagnostics
     )
-    overall_state = "error_fallback" if is_fallback else ("empty" if not items else ("memory_recall" if system == "memory" else "found"))
+    has_result = any(it.get("status", "FOUND") == "FOUND" for it in items)
+    overall_state = "memory_recall" if system == "memory" else "found"
+    if is_fallback:
+        overall_state = "error_fallback"
+    elif not has_result:
+        overall_state = "empty"
 
     return {
         "system": system,

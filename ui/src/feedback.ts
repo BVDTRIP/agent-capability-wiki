@@ -1,6 +1,6 @@
 import type { SkillDiscoveryRun, SkillItem } from "./types/activity";
 
-export type FeedbackOutcome = "used" | "ignored";
+export type FeedbackOutcome = "used" | "useful" | "ignored";
 
 export function feedbackArguments(
   runs: SkillDiscoveryRun[],
@@ -30,14 +30,41 @@ export function feedbackArguments(
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function extractFeedbackRecord(result: {
+  isError?: boolean;
+  structuredContent?: unknown;
+  content?: ReadonlyArray<unknown>;
+}): Record<string, unknown> | null {
+  let value: unknown = result.structuredContent;
+  if (!value && Array.isArray(result.content)) {
+    const textBlock = result.content.find(
+      (entry) => isRecord(entry) && entry.type === "text" && typeof entry.text === "string",
+    );
+    if (isRecord(textBlock) && typeof textBlock.text === "string") {
+      try {
+        value = JSON.parse(textBlock.text);
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (isRecord(value) && isRecord(value.result)) {
+    value = value.result;
+  }
+  return isRecord(value) ? value : null;
+}
+
 export function assertFeedbackRecorded(
-  result: { isError?: boolean; structuredContent?: unknown },
+  result: { isError?: boolean; structuredContent?: unknown; content?: ReadonlyArray<unknown> },
   args: NonNullable<ReturnType<typeof feedbackArguments>>,
 ): void {
-  if (result.isError) throw new Error("Registrazione non riuscita");
-  const value = result.structuredContent;
-  if (!value || typeof value !== "object") throw new Error("Conferma del server mancante");
-  const row = value as Record<string, unknown>;
+  if (!isRecord(result) || result.isError) throw new Error("Registrazione non riuscita");
+  const row = extractFeedbackRecord(result);
+  if (!row) throw new Error("Conferma del server mancante");
   if (row.skipped) throw new Error(
     row.reason === "telemetry_disabled" ? "Telemetria disabilitata" :
     row.reason === "revision_mismatch" ? "Revisione cambiata: ripeti la ricerca" :

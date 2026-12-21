@@ -620,6 +620,17 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
     )
 
 
+def specific_context_concepts(task_ctx: TaskContext, excluded=()) -> set[str]:
+    """Reuse the classified bilingual expansion; count each normalized stem once."""
+    stop = FUNCTION_STOPWORDS | LOW_SPECIFICITY_TOKENS | frozenset(excluded)
+    stop_stems = {_stem_lite(token) for token in stop}
+    return {
+        _stem_lite(token)
+        for token in task_ctx.expanded_terms
+        if token not in stop and _stem_lite(token) not in stop_stems
+    }
+
+
 def _flatten_strings(*values: Any) -> list[str]:
     out: list[str] = []
     for val in values:
@@ -887,6 +898,35 @@ def score_candidate(task_ctx: TaskContext, item: dict[str, Any]) -> tuple[float,
         reason_parts.append("rilevanza contestuale FTS5")
 
     return round(total_utility, 4), matched_domain, " · ".join(reason_parts)
+
+
+def memory_candidate_compatible(task_ctx: TaskContext, item: dict[str, Any]) -> bool:
+    """Conservative recall gate using existing semantic profile and Stage-2 utility."""
+    profile = item.get("semantic_profile") or build_semantic_profile(
+        name=item.get("name", ""), summary=item.get("description", "")
+    )
+    task_domains = {d for d, _ in task_ctx.primary_domains}
+    candidate_domains = set(profile.get("canonical_domains") or [])
+    if task_domains and candidate_domains and not task_domains & candidate_domains:
+        return False
+    anchors = set(profile.get("anchor_terms") or [])
+    matched_anchors = anchors & task_ctx.mentioned_anchors
+    if anchors and not matched_anchors:
+        return False
+    if task_ctx.intent_modalities and not matched_anchors:
+        disallowed = set().union(
+            *(INCOMPATIBLE_MODALITIES.get(m, frozenset()) for m in task_ctx.intent_modalities)
+        ) - task_ctx.intent_modalities
+        slug_mods = set(profile.get("slug_modalities") or [])
+        body_mods = set(profile.get("intent_modalities") or [])
+        if slug_mods & disallowed or (body_mods & disallowed and not body_mods & task_ctx.intent_modalities):
+            return False
+    core = {_stem_lite(t) for t in task_ctx.core_terms if t not in LOW_SPECIFICITY_TOKENS}
+    excluded = _stem_set(_tokenize(profile.get("when_not_to_use") or ""))
+    if len(core & excluded) >= 2 and not matched_anchors:
+        return False
+    utility, _, _ = score_candidate(task_ctx, {**item, "semantic_profile": profile})
+    return utility > 0
 
 
 def rerank_candidates(task_ctx: TaskContext, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:

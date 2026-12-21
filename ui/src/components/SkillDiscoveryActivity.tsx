@@ -44,7 +44,7 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
     if (!onFeedback || sentOrPending.current.has(key)) return;
     sentOrPending.current.add(key);
     setFeedbackMap((prev) => ({ ...prev, [key]: "pending" }));
-    setLastFeedbackNote("");
+    setLastFeedbackNote("Invio feedback...");
     try {
       await onFeedback(run, item, outcome);
       setFeedbackMap((prev) => ({ ...prev, [key]: outcome }));
@@ -56,7 +56,8 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
         delete next[key];
         return next;
       });
-      setLastFeedbackNote(error instanceof Error ? error.message : "Registrazione non riuscita");
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+      setLastFeedbackNote(`Feedback non confermato per ${item.name}${detail}`);
     }
   }
 
@@ -132,7 +133,7 @@ export function SkillDiscoveryActivity({ runs, onFeedback }: Props) {
                       {canFeedback && (
                         <HStack gap={1} align="center">
                           {fb === "pending" ? <Spinner size="sm" /> : fb ? (
-                            <Badge label={fb === "used" ? "Uso registrato" : "Feedback negativo registrato"} variant="neutral" />
+                            <Badge label={fb === "ignored" ? "Feedback negativo registrato" : "Uso registrato"} variant="neutral" />
                           ) : (
                             <>
                               <Button label="Conferma uso" size="sm" variant="secondary"

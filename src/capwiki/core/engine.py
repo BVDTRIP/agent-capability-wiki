@@ -465,6 +465,7 @@ class CapWikiEngine:
         note: str | None = None,
         tier: str = "unknown",
         outcome: str | None = None,
+        bytes_read: int | None = None,
     ) -> dict:
         from typing import get_args
         from capwiki.core.inventory import open_inventory
@@ -490,6 +491,7 @@ class CapWikiEngine:
             return self.memory.record(
                 match["canonical_id"], event=event, query=query,
                 content_sha256=match["digest"], note=note, tier=tier, outcome=outcome,
+                bytes_read=bytes_read,
             )
 
     def ingest_document(self, src_path: Path) -> dict:

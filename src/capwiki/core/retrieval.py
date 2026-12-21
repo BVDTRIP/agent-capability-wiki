@@ -1,7 +1,9 @@
 import json
+import os
 import re
 import sqlite3
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 
 import yaml
@@ -9,8 +11,10 @@ import yaml
 from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.client_inventory import resolve_resource, resource_kind
 from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates, score_candidate
+from capwiki.core.knowledge_cache import KnowledgeCache
 from capwiki.core.native_retrieval import blend, search
-from capwiki.core.phase0_binding import CanonicalInventory, current_revision
+from capwiki.core.phase0_binding import CanonicalInventory
+from capwiki.core.query_parser import parse_query_operators
 from capwiki.core.wiki_index import WikiIndex
 from capwiki.core.registry import normalized
 
@@ -42,9 +46,14 @@ EXCLUSION_RE = re.compile(
 
 def excluded_requests(query):
     found = []
-    for match in EXCLUSION_RE.finditer(query or ""):
+    text = query or ""
+    for match in EXCLUSION_RE.finditer(text):
         cleaned = match.group(1).lstrip("$@")
         if cleaned.casefold() not in LIST_STOP_WORDS and cleaned not in found:
+            found.append(cleaned)
+    for item in parse_query_operators(text).excluded:
+        cleaned = item.lstrip("$@")
+        if cleaned and cleaned not in found:
             found.append(cleaned)
     return found
 
@@ -90,47 +99,98 @@ def explicit_requests(registry, query, aliases):
     return []
 
 
+_MEMORY_CACHE = KnowledgeCache(":memory:")
+
+
+def _resolve_knowledge_cache_path(directory: Path) -> Path | None:
+    resolved = Path(directory).resolve()
+    if resolved.parts[-3:-1] == ("wiki", "entities"):
+        vault = resolved.parents[2]
+        output_dir = vault / "output"
+        if output_dir.is_dir():
+            return output_dir / "knowledge-cache.sqlite" if os.access(output_dir, os.W_OK) else None
+        if os.access(vault, os.W_OK):
+            return output_dir / "knowledge-cache.sqlite"
+    return None
+
+
+def _parse_wiki_frontmatter(_page: Path, raw: bytes) -> dict:
+    lines = raw.decode("utf-8-sig").splitlines()
+    if not lines or lines[0] != "---":
+        raise ValueError("missing frontmatter")
+    end = lines.index("---", 1)
+    fields = yaml.safe_load("\n".join(lines[1:end]))
+    if not isinstance(fields, dict):
+        raise ValueError("invalid frontmatter")
+    return fields
+
+
+def _load_wiki_fields_cached(page: Path, cache: KnowledgeCache | None = None) -> tuple[str, dict]:
+    active = cache or _MEMORY_CACHE
+    return active.get_or_parse(page, _parse_wiki_frontmatter)
+
+
+def _current_revision_cached(path_str: str, expected_revision: str, cache: KnowledgeCache | None = None) -> bool:
+    active = cache or _MEMORY_CACHE
+    try:
+        return active.get_file_sha256(Path(path_str)) == expected_revision
+    except OSError:
+        return False
+
+
+def _open_knowledge_cache(directory: Path):
+    cache_path = _resolve_knowledge_cache_path(directory)
+    if cache_path is not None:
+        try:
+            return KnowledgeCache(cache_path)
+        except (OSError, sqlite3.Error):
+            pass
+    return nullcontext(_MEMORY_CACHE)
+
+
 def knowledge(registry, directory):
     documents, diagnostics = {}, []
     if directory is None:
         return documents, diagnostics
+    directory = Path(directory)
     inventory = CanonicalInventory.for_directory(directory)
-    for page in sorted(directory.glob("*.md")):
-        try:
-            lines = page.read_text(encoding="utf-8-sig").splitlines()
-            if not lines or lines[0] != "---":
-                raise ValueError("missing frontmatter")
-            end = lines.index("---", 1)
-            fields = yaml.safe_load("\n".join(lines[1:end]))
-            if not isinstance(fields, dict):
-                raise ValueError("invalid frontmatter")
-            for key in ("capability", "registry_id", "source_revision", "summary"):
-                if not isinstance(fields.get(key), str) or not fields[key].strip():
-                    raise ValueError(f"missing {key}")
-            if fields.get("canonical_id") == fields["registry_id"]:
-                revisions = inventory.skill_matches(registry, fields)
-            else:
-                revisions = [
-                    item for item in registry.resolve([fields["capability"]])[0]["matches"]
-                    if item["identity"] == fields["registry_id"] and item["digest"] == fields["source_revision"]
-                ]
-            if len(revisions) != 1:
-                status = "AMBIGUOUS_SOURCE" if revisions else "STALE_SOURCE"
-                diagnostics.append({"page": str(page), "status": status})
-                continue
-            current = revisions[0]
-            if not current_revision(current["path"], fields["source_revision"]):
-                diagnostics.append({"page": str(page), "status": "STALE_SOURCE"})
-                continue
-            if fields["registry_id"] in documents:
-                diagnostics.append({"page": str(page), "status": "DUPLICATE_PAGE"})
-                continue
-            aliases = fields.get("aliases", [])
-            if not isinstance(aliases, list) or not all(isinstance(alias, str) and alias.strip() for alias in aliases):
-                raise ValueError("invalid aliases")
-            documents[fields["registry_id"]] = (current, fields["summary"], str(page), aliases)
-        except (OSError, ValueError, yaml.YAMLError) as exc:
-            diagnostics.append({"page": str(page), "status": "INVALID_PAGE", "error": str(exc)})
+    with _open_knowledge_cache(directory) as cache:
+        live_paths: set[str] = set()
+        for page in sorted(directory.glob("*.md")):
+            try:
+                _, fields = _load_wiki_fields_cached(page, cache=cache)
+                live_paths.add(str(page))
+                for key in ("capability", "registry_id", "source_revision", "summary"):
+                    if not isinstance(fields.get(key), str) or not fields[key].strip():
+                        raise ValueError(f"missing {key}")
+                if fields.get("canonical_id") == fields["registry_id"]:
+                    revisions = inventory.skill_matches(registry, fields)
+                else:
+                    revisions = [
+                        item for item in registry.resolve([fields["capability"]])[0]["matches"]
+                        if item["identity"] == fields["registry_id"] and item["digest"] == fields["source_revision"]
+                    ]
+                if len(revisions) != 1:
+                    status = "AMBIGUOUS_SOURCE" if revisions else "STALE_SOURCE"
+                    diagnostics.append({"page": str(page), "status": status})
+                    continue
+                current = revisions[0]
+                if not _current_revision_cached(current["path"], fields["source_revision"], cache=cache):
+                    diagnostics.append({"page": str(page), "status": "STALE_SOURCE"})
+                    continue
+                if fields["registry_id"] in documents:
+                    diagnostics.append({"page": str(page), "status": "DUPLICATE_PAGE"})
+                    continue
+                aliases = fields.get("aliases", [])
+                if not isinstance(aliases, list) or not all(isinstance(alias, str) and alias.strip() for alias in aliases):
+                    raise ValueError("invalid aliases")
+                documents[fields["registry_id"]] = (current, fields["summary"], str(page), aliases)
+            except OSError as exc:
+                diagnostics.append({"page": str(page), "status": "INVALID_PAGE", "error": str(exc)})
+            except (ValueError, yaml.YAMLError) as exc:
+                live_paths.add(str(page))
+                diagnostics.append({"page": str(page), "status": "INVALID_PAGE", "error": str(exc)})
+        cache.gc_directory(directory, live_paths)
     return documents, diagnostics
 
 
@@ -216,7 +276,7 @@ def recommendations(registry, documents, query, limit, context=""):
         for name, description, summary, page, score in hits:
             if name in candidates:
                 continue
-            if len(raw_terms) >= 2 and not page and score > -9.5:
+            if len(raw_terms) >= 2 and score > -9.5:
                 blob_tokens = set(re.findall(r"[^\W_]+", f"{name} {description} {summary}".casefold()))
                 exact_keys = {query_forms[term] for term in query_forms.keys() & blob_tokens}
                 if len(exact_keys) < 2:

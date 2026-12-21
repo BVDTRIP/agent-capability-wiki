@@ -59,6 +59,7 @@ class SkillMemoryStore:
         note: str | None = None,
         tier: str = "unknown",
         outcome: str | None = None,
+        bytes_read: int | None = None,
     ) -> dict:
         if event not in _EVENT_WEIGHTS:
             raise ValueError(f"Unsupported lifecycle event: {event!r}")
@@ -70,6 +71,8 @@ class SkillMemoryStore:
             "provenance": provenance,
             "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
         }
+        if bytes_read is not None and isinstance(bytes_read, int) and not isinstance(bytes_read, bool) and bytes_read >= 0:
+            entry["bytes_read"] = int(bytes_read)
         if note:
             entry["note"] = note
         if self.vault is not None:

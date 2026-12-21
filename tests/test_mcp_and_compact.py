@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from capwiki.mcp import server as mcp_server
 from capwiki.mcp.server import MAX_SKILL_BYTES, _default_client, _telemetry_enabled, read_skill, read_skill_resource, search_skills
 
 ROUTER_CLI = Path(os.environ["CAPWIKI_LEGACY_ROUTER_CLI"]) if os.environ.get("CAPWIKI_LEGACY_ROUTER_CLI") else None
@@ -157,6 +158,109 @@ class McpAndCompactTests(unittest.TestCase):
         m0 = d_task["recommendations"][0]["resolution"]["matches"][0]
         self.assertNotIn("locations", m0)
         self.assertIn("description", m0)
+
+    def test_read_skill_logs_loaded_bytes_and_emits_security_fields(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / "vault"
+            vault.mkdir()
+            skill_dir = root / "demo-load"
+            skill_dir.mkdir()
+            skill_file = skill_dir / "SKILL.md"
+            raw = b"---\nname: demo-load\ndescription: demo loader\n---\n# Demo\nSafe instructions.\n"
+            skill_file.write_bytes(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            verified_match = {"name": "demo-load", "source": "cold", "path": str(skill_file), "digest": digest}
+            with (
+                patch.object(mcp_server, "VAULT", vault),
+                patch.object(mcp_server, "_resolve_skill_entry", return_value=(verified_match, "skill::cold/demo-load", None)),
+                patch.object(mcp_server, "_safe_log_usage") as mock_log,
+            ):
+                res = read_skill("demo-load")
+            self.assertFalse(res.is_error)
+            sc = res.structured_content
+            self.assertEqual(sc["event"], "skill_loaded")
+            self.assertEqual(sc["skill"], "demo-load")
+            self.assertEqual(sc["canonicalId"], "skill::cold/demo-load")
+            self.assertEqual(sc["bytes"], len(raw))
+            self.assertFalse(sc["truncated"])
+            self.assertEqual(sc["trustLevel"], "external_untrusted")
+            self.assertEqual(sc["securityWarnings"], [])
+            mock_log.assert_called_once_with(
+                "demo-load",
+                "loaded",
+                tier="cold",
+                task="read_skill:demo-load",
+                bytes_read=len(raw),
+            )
+
+    def test_search_skills_exposes_bounded_sanitized_related_and_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / "vault"
+            vault.mkdir()
+            skills_root = root / "skills"
+            alpha = skills_root / "alpha-skill"
+            alpha.mkdir(parents=True)
+            (alpha / "SKILL.md").write_text("---\nname: alpha-skill\ndescription: alpha widget tool\n---\nAlpha body\n", encoding="utf-8")
+
+            fake_raw = {
+                "requested": [{"requested": "alpha-skill", "status": "FOUND", "matches": [{"name": "alpha-skill", "canonical_id": "skill::cold/alpha-skill", "source": "cold", "description": "alpha widget tool"}]}],
+                "recommendations": [{"name": "alpha-skill", "canonical_id": "skill::cold/alpha-skill", "score": -10.0}],
+                "workflow_candidates": [
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/alpha-skill", "name": "alpha-skill", "wiki_page": "/abs/path/wiki/entities/a.md"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/n1", "name": "neighbor-one", "wiki_page": "/abs/path/wiki/entities/n1.md"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/n1", "name": "neighbor-one", "wiki_page": "/abs/path/wiki/entities/n1.md"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/blocked", "name": "blocked-skill", "wiki_page": "wiki/entities/b.md"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/unverified", "name": "unverified-skill", "wiki_page": "u.md", "status": "NOT_FOUND"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/n2", "name": "neighbor-two", "wiki_page": str(root / "n2.md")},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/n3", "name": "neighbor-three", "wiki_page": "n3.md"},
+                    {"source": "skill::cold/alpha-skill", "target": "skill::cold/n4", "name": "neighbor-four", "wiki_page": "n4.md"},
+                ],
+                "excluded": [],
+                "diagnostics": [],
+            }
+            roots = [("cold", skills_root)]
+            with (
+                patch.object(mcp_server, "VAULT", vault),
+                patch("capwiki.core.inventory.ROOTS", roots),
+                patch("capwiki.core.inventory.CATALOGS", []),
+                patch("capwiki.core.wiki_index.ROOTS", roots),
+                patch.object(mcp_server, "route_structured", return_value=fake_raw),
+                patch.object(mcp_server, "recall_memory_skills", return_value=[]),
+            ):
+                res = search_skills(query="alpha widget", scope="task", excluded=["blocked-skill"])
+                run = res.structured_content["run"]
+                self.assertIn("budget", run)
+                self.assertEqual(
+                    run["related"],
+                    [
+                        {"name": "neighbor-one", "canonicalId": "skill::cold/n1", "sourceCanonicalId": "skill::cold/alpha-skill", "wikiPage": "wiki/entities/n1.md"},
+                        {"name": "neighbor-two", "canonicalId": "skill::cold/n2", "sourceCanonicalId": "skill::cold/alpha-skill", "wikiPage": "n2.md"},
+                        {"name": "neighbor-three", "canonicalId": "skill::cold/n3", "sourceCanonicalId": "skill::cold/alpha-skill", "wikiPage": "n3.md"},
+                    ],
+                )
+                with patch.object(mcp_server, "route_structured", return_value={**fake_raw, "workflow_candidates": []}):
+                    res_empty = search_skills(query="alpha widget", scope="task")
+                self.assertNotIn("related", res_empty.structured_content["run"])
+
+    def test_search_skills_forwards_workspace_root_hints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / "vault"
+            vault.mkdir()
+            ws = root / "ws"
+            ws.mkdir()
+            (ws / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            with (
+                patch.object(mcp_server, "VAULT", vault),
+                patch.object(mcp_server, "_search_activity", return_value=({"excluded": [], "workflow_candidates": []}, {"items": [], "state": "empty", "workflow": None, "diagnostics": []})) as mock_search,
+            ):
+                search_skills(query="pytest unit tests", context="FastAPI", workspace_root=str(ws))
+            called_ctx = mock_search.call_args.args[1]
+            self.assertIn("FastAPI", called_ctx)
 
 
 if __name__ == "__main__":

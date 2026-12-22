@@ -291,6 +291,20 @@ def render_markdown(activity: dict[str, Any], *, variant: str = "unified", scope
     if isinstance(wf, dict) and wf.get("ordered_steps"):
         chain = " → ".join(f"{s['role']}: `{s['skill_name']}`" for s in wf["ordered_steps"])
         lines.append(f"Workflow `{wf.get('pattern')}`: {chain}")
+    subrouters = activity.get("subrouters")
+    if isinstance(subrouters, list) and subrouters:
+        lines.append("\n**Sub-router (advisory):**")
+        for sub in subrouters:
+            rid = sub.get("router_id") or sub.get("parent_id") or "subrouter"
+            child = sub.get("child")
+            if isinstance(child, dict) and child.get("canonical_id"):
+                purpose = child.get("purpose", "").strip()
+                suffix = f" — {purpose}" if purpose else ""
+                lines.append(f"- `{rid}` → `{child['canonical_id']}`{suffix}")
+            else:
+                cands = [c.get("canonical_id") for c in (sub.get("candidates") or []) if isinstance(c, dict) and c.get("canonical_id")]
+                if cands:
+                    lines.append(f"- `{rid}` → candidati: " + ", ".join(f"`{c}`" for c in cands))
     return "\n".join(lines)
 
 

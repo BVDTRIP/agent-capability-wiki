@@ -23,7 +23,33 @@ from mcp.types import CallToolResult, TextContent
 
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig
+import json
 from capwiki.mcp.activity_presenter import normalize_router_payload, render_markdown
+from capwiki.core.subrouter_index import family_context_for_skill, suggest_subrouters
+
+_SUBROUTER_INVENTORY_CACHE: tuple[tuple[int, int] | None, dict[str, dict[str, Any]]] = (None, {})
+
+
+def _load_verified_inventory() -> dict[str, dict[str, Any]]:
+    global _SUBROUTER_INVENTORY_CACHE
+    inv_path = VAULT / "output/phase0-canonical-inventory.json"
+    try:
+        st = inv_path.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _SUBROUTER_INVENTORY_CACHE[0] == key:
+        return _SUBROUTER_INVENTORY_CACHE[1]
+    try:
+        data = json.loads(inv_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    items = data.get("items", data.get("capabilities", [])) if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return {}
+    by_id = {x["canonical_id"]: x for x in items if isinstance(x, dict) and isinstance(x.get("canonical_id"), str)}
+    _SUBROUTER_INVENTORY_CACHE = (key, by_id)
+    return by_id
 from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
 from capwiki.core.feedback import lifecycle_usage_record, recall_memory_skills, record_usage_event
 from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
@@ -311,6 +337,11 @@ def search_skills(
             identity = it.get("canonical_id") if configured else it["name"]
             if identity:
                 _safe_log_usage(identity, "recommended", tier=it.get("tier", "unknown"), task=q)
+    combined_query = " ".join(f"{q} {label}".strip() for label, q, _ in slots)
+    suggestions = suggest_subrouters(VAULT / "output/subrouters.json", _load_verified_inventory(), combined_query)
+    if suggestions:
+        run_obj["subrouters"] = suggestions
+        activity["subrouters"] = suggestions
     return CallToolResult(
         content=[TextContent(type="text", text=render_markdown(activity, variant="unified", scope=scope))],
         structuredContent={"run": run_obj},
@@ -451,6 +482,23 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
             content_sha256=digest, tier=source,
         )
 
+    family_ctx = family_context_for_skill(VAULT / "output/subrouters.json", _load_verified_inventory(), canonical_id)
+    if family_ctx:
+        fam_lines = []
+        for ctx in family_ctx[:3]:
+            hub = ctx["parent_id"]
+            role = ctx["role"]
+            comps = ctx.get("companions") or []
+            comp_ids = [f"`{c['canonical_id']}`" for c in comps[:8]]
+            extra = f" (+{len(comps) - 8} more)" if len(comps) > 8 else ""
+            if role == "child":
+                fam_lines.append(f"- Famiglia `{ctx['router_id']}` · hub principale: `{hub}`")
+            else:
+                fam_lines.append(f"- Famiglia `{ctx['router_id']}` (questa skill è l'hub principale)")
+            if comp_ids:
+                fam_lines.append(f"  - Altre skill della famiglia per un flusso completo: {', '.join(comp_ids)}{extra}")
+        text += "\n\n## Family / Sub-router Context (advisory)\n" + "\n".join(fam_lines)
+
     header = f"# {skill_name}\n- canonical_id: `{canonical_id}`\n- content_sha256: `{digest}`\n- source: `{source}`\n- path: `{skill_path}`\n\n"
     run_obj = {
         "id": f"load-{int(time.time() * 1000)}",
@@ -471,7 +519,7 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
     }
     return CallToolResult(
         content=[TextContent(type="text", text=header + text)],
-        structuredContent={"event": "skill_loaded", "run": run_obj},
+        structuredContent={"event": "skill_loaded", "familyContext": family_ctx, "run": run_obj},
     )
 
 

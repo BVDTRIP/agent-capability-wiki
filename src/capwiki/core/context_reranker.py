@@ -170,6 +170,61 @@ BILINGUAL_EXPANSIONS: dict[str, tuple[str, ...]] = {
     # Security
     "sicurezza": ("security", "hardening", "vulnerabilities", "audit"),
     "dipendenze": ("dependencies", "supply", "chain", "packages"),
+    # Italian technical vocabulary and inflections
+    "schermate": ("screens", "ui", "layout"),
+    "tipografia": ("typography",),
+    "tipografico": ("typography",),
+    "tipografici": ("typography",),
+    "etichetta": ("label", "labels"),
+    "etichette": ("label", "labels"),
+    "interrogazione": ("query",),
+    "interrogazioni": ("query", "queries"),
+    "richiesta": ("request",),
+    "richieste": ("request", "requests"),
+    "rotta": ("endpoint", "route"),
+    "rotte": ("endpoint", "endpoints", "routes"),
+    "valida": ("validate", "validation"),
+    "validare": ("validate", "validation"),
+    "validazione": ("validate", "validation"),
+    "unitario": ("unit",),
+    "unitari": ("unit",),
+    "unitaria": ("unit",),
+    "unitarie": ("unit",),
+    "parallela": ("parallel",),
+    "parallele": ("parallel",),
+    "paralleli": ("parallel",),
+    "subagente": ("subagent", "subagents"),
+    "delega": ("delegate", "delegation"),
+    "delegare": ("delegate", "delegation"),
+    "delegazione": ("delegate", "delegation"),
+    "immagine": ("image", "images"),
+    "immagini": ("image", "images"),
+    "rilascio": ("release",),
+    "rilasci": ("release", "releases"),
+    "distribuzione": ("deployment", "distribution"),
+    "monta": ("edit", "editing"),
+    "montare": ("edit", "editing"),
+    "sottotitolo": ("subtitles", "captions"),
+    "sottotitoli": ("subtitles", "captions"),
+    "sottotitolazione": ("subtitles", "captioning"),
+    "didascalia": ("caption", "captions"),
+    "didascalie": ("caption", "captions"),
+    "transizione": ("transition", "transitions"),
+    "transizioni": ("transition", "transitions"),
+    "sequenza": ("timeline", "sequence"),
+    "comprimi": ("compress", "compression"),
+    "comprimere": ("compress", "compression"),
+    "compressione": ("compress", "compression"),
+    "musicale": ("music",),
+    "musicali": ("music",),
+    "mixaggio": ("mixing",),
+    "grafico": ("chart", "charts"),
+    "grafici": ("chart", "charts"),
+    "diagramma": ("chart", "diagram"),
+    "diagrammi": ("chart", "charts", "diagrams"),
+    "visualizza": ("visualize", "visualization"),
+    "visualizzazione": ("visualize", "visualization"),
+    "dati": ("data",),
 }
 
 MULTIWORD_EXPANSIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -199,6 +254,24 @@ MULTIWORD_EXPANSIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("row level security", ("supabase-postgres-best-practices", "supabase", "postgres", "rls", "policy")),
     ("gemini notebook", ("nlm-skill", "nlm", "notebooklm", "podcast", "audio", "overview")),
 )
+
+# Phrases give ambiguous words sufficient context to map a technical sense.
+ITALIAN_PHRASE_EXPANSIONS: dict[str, tuple[str, ...]] = {
+    "immagine di contenitore": ("container", "image"),
+    "immagini di contenitori": ("container", "images"),
+    "prova unitaria": ("unit", "test"),
+    "prove unitarie": ("unit", "tests"),
+    "copertura del codice": ("code", "coverage"),
+    "attivita parallela": ("parallel", "task"),
+    "attivita parallele": ("parallel", "tasks"),
+    "attivita concorrenti": ("parallel", "tasks"),
+    "voce musicale": ("vocals",),
+    "voci musicali": ("vocals",),
+    "voce cantata": ("vocals",),
+    "voci cantate": ("vocals",),
+    "foglio di calcolo": ("spreadsheet",),
+    "fogli di calcolo": ("spreadsheet",),
+}
 
 # 12 Canonical Task Domains -> weighted indicator keywords
 DOMAIN_TAXONOMY: dict[str, dict[str, float]] = {
@@ -425,6 +498,19 @@ def _stem_lite(token: str) -> str:
     return t
 
 
+_ACTION_STEMS = frozenset(_stem_lite(action) for action in (
+    "design", "build", "create", "debug", "diagnose", "test", "verify", "review",
+    "merge", "plan", "execute", "optimize", "audit", "package", "deploy", "automate",
+    "query", "migrate", "rewrite", "route", "recreate", "replicate",
+))
+
+# Keep the first weight for stems shared by multiple keywords, as in the exact lookup's fallback.
+_STEMMED_DOMAIN_WEIGHTS = {
+    domain: {_stem_lite(keyword): weight for keyword, weight in reversed(weights.items())}
+    for domain, weights in DOMAIN_TAXONOMY.items()
+}
+
+
 def _stem_set(tokens: list[str] | set[str]) -> set[str]:
     out: set[str] = set()
     for tok in tokens:
@@ -475,7 +561,13 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
         if phrase in low_combined:
             _add_exp(targets)
 
-    for tok in list(core_terms):
+    normalized_query = f" {' '.join(q_tokens)} "
+    normalized_context = f" {' '.join(ctx_tokens)} "
+    for phrase, targets in ITALIAN_PHRASE_EXPANSIONS.items():
+        if f" {phrase} " in normalized_query or f" {phrase} " in normalized_context:
+            _add_exp(targets)
+
+    for tok in core_terms:
         if tok in BILINGUAL_EXPANSIONS:
             _add_exp(BILINGUAL_EXPANSIONS[tok])
 
@@ -484,15 +576,11 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
     domain_scores: dict[str, float] = {}
     for domain, weights in DOMAIN_TAXONOMY.items():
         score = 0.0
+        stemmed_weights = _STEMMED_DOMAIN_WEIGHTS[domain]
         for term in expanded:
             w = weights.get(term)
             if w is None:
-                # Check stem match against domain keywords
-                st = _stem_lite(term)
-                for kw, kw_w in weights.items():
-                    if _stem_lite(kw) == st:
-                        w = kw_w * 0.85
-                        break
+                w = stemmed_weights.get(_stem_lite(term), 0.0) * 0.85
             if w:
                 mult = 1.25 if term in ctx_set else 1.0
                 score += w * mult
@@ -515,12 +603,7 @@ def classify_task_context(query: str, context: str = "") -> TaskContext:
         if anc in raw_stems or anc in all_raw_tokens or re.search(r'(?<![\w-])' + re.escape(anc) + r'(?![\w-])', low_combined)
     }
 
-    action_vocab = {
-        "design", "build", "create", "debug", "diagnose", "test", "verify", "review",
-        "merge", "plan", "execute", "optimize", "audit", "package", "deploy", "automate",
-        "query", "migrate", "rewrite", "route", "recreate", "replicate",
-    }
-    intent_actions = {t for t in expanded if _stem_lite(t) in {_stem_lite(a) for a in action_vocab}}
+    intent_actions = {t for t in expanded if _stem_lite(t) in _ACTION_STEMS}
     intent_modalities = _detect_modalities(expanded)
 
     has_tech = bool(primary_domains or mentioned_anchors or len(intent_actions) >= 1)
@@ -699,13 +782,13 @@ def score_candidate(task_ctx: TaskContext, item: dict[str, Any]) -> tuple[float,
     raw_q_low = f"{task_ctx.raw_query} {task_ctx.context}".casefold()
     slug_low = name.casefold()
     slug_parts = [p for p in slug_low.split("-") if len(p) >= 2]
-    all_slug_parts_matched = len(slug_parts) >= 2 and all(_stem_lite(p) in _stem_set(task_ctx.expanded_terms) for p in slug_parts)
+    exact_slug_boost = 0.0
     if len(slug_low) >= 4 and slug_low in raw_q_low:
         exact_slug_boost = 10.0
-    elif all_slug_parts_matched:
-        exact_slug_boost = 7.5
-    else:
-        exact_slug_boost = 0.0
+    elif len(slug_parts) >= 2:
+        expanded_stems = _stem_set(task_ctx.expanded_terms)
+        if all(_stem_lite(part) in expanded_stems for part in slug_parts):
+            exact_slug_boost = 7.5
 
     # 2. Domain alignment vs cross-domain mismatch
     cand_domains = set(profile.get("canonical_domains") or [])

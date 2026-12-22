@@ -169,6 +169,7 @@ def normalize_router_payload(
             "path": mem.get("path", ""),
             "canonical_id": mem.get("canonical_id", ""),
             "content_sha256": mem.get("content_sha256"),
+            "possible_ids": mem.get("possible_ids", ()),
         })
 
     # 3. Router recommendations
@@ -189,6 +190,11 @@ def normalize_router_payload(
         else:
             state = "candidate"
         match0 = ((rec.get("resolution") or {}).get("matches") or [{}])[0]
+        verified_recall = (
+            state == "memory_recall" and rec.get("kind") == "skill"
+            and (rec.get("resolution") or {}).get("status") == "FOUND"
+            and rec.get("canonical_id") and match0.get("digest")
+        )
         desc = _truncate(match0.get("description", "")) or _fallback_wiki_summary(rec.get("wiki_page", ""))
         items.append({
             "name": name,
@@ -200,6 +206,7 @@ def normalize_router_payload(
             "reason": _honest_match_reason(rec, query, backend),
             "path": match0.get("path", ""),
             "canonical_id": rec.get("canonical_id", ""),
+            **({"canonical_source": "router"} if verified_recall else {}),
             "content_sha256": match0.get("digest") if (rec.get("resolution") or {}).get("status") == "FOUND" and rec.get("kind") == "skill" else None,
             "content_diverged": bool(rec.get("content_diverged")),
             "duplicate_namespaces": list(rec.get("duplicate_namespaces") or []),
@@ -242,6 +249,8 @@ def _format_md_item(it: dict[str, Any], *, variant: str, scope: str) -> list[str
         if scope == "task"
         else f"- **`{it['name']}`** (`{cid}` · {src} · {ist}){div_note}"
     ]
+    if it.get("canonical_source") == "router":
+        out[0] += " [ID dal router]"
     if it.get("status"):
         out[0] += f" [{it['status']}]"
     if it.get("description"):

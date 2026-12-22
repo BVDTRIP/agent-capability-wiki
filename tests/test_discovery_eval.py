@@ -1,4 +1,4 @@
-"""Synthetic route_structured benchmark. Run with python -m engine.tests.test_discovery_eval."""
+"""Synthetic route_structured benchmark. Run with python tests/test_discovery_eval.py."""
 import json
 import math
 import tempfile

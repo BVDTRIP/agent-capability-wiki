@@ -3,6 +3,7 @@ import json
 import shutil
 import tomllib
 from pathlib import Path
+from capwiki.core.source_policy_superpowers import excluded_identifier
 
 DEFAULT_CLI_NAMES = ("codex", "opencode", "agy", "obsidian", "git", "python", "uv", "node", "fastsh")
 
@@ -166,6 +167,8 @@ def resolve_resource(request, catalog):
     if kind is None:
         return None
     result = {"requested": request, "kind": kind, "matches": [], "status": "UNKNOWN"}
+    if excluded_identifier(request):
+        return {**result, "status": "NOT_FOUND"}
     if catalog is None or catalog["status"] != "CONFIGURED":
         return result
     table_name = RESOURCE_TABLES[kind]

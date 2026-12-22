@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.client_inventory import resolve_resource, resource_kind
 from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates, score_candidate
 from capwiki.core.native_retrieval import blend, search
@@ -154,6 +155,29 @@ def _content_terms(query):
     ]
 
 
+_PLURAL_KEY_EXCEPTIONS = {
+    "caches": "cache",
+    "cookies": "cookie",
+    "news": "news",
+    "series": "series",
+    "species": "species",
+}
+
+
+def _plural_key(term):
+    """Treat common English singular and plural forms as one lexical match."""
+    if term in _PLURAL_KEY_EXCEPTIONS:
+        return _PLURAL_KEY_EXCEPTIONS[term]
+    if len(term) > 4 and term.endswith("ies"):
+        return term[:-3] + "y"
+    if len(term) > 4 and term.endswith(("ches", "shes", "sses", "xes", "zzes")):
+        return term[:-2]
+    # Keep short technical identifiers distinct, e.g. NAT and NATS.
+    if len(term) > 4 and term.endswith("s") and not term.endswith(("ss", "us", "is")):
+        return term[:-1]
+    return term
+
+
 def recommendations(registry, documents, query, limit, context=""):
     raw_terms = _content_terms(query)
     task_ctx = classify_task_context(query, context=context or "")
@@ -165,6 +189,8 @@ def recommendations(registry, documents, query, limit, context=""):
     safe_terms = list(dict.fromkeys(safe_terms))
     if not safe_terms or limit <= 0:
         return []
+    query_forms = {term: _plural_key(term) for term in safe_terms}
+    query_keys = set(query_forms.values())
     connection = sqlite3.connect(":memory:")
     try:
         connection.execute(
@@ -172,9 +198,9 @@ def recommendations(registry, documents, query, limit, context=""):
             "name, description, summary, page UNINDEXED, "
             "tokenize = 'porter unicode61 remove_diacritics 2')"
         )
-        rows = registry.db.execute("SELECT name, description, path FROM skills")
+        rows = registry.db.execute("SELECT name, description, path, plugin FROM skills")
         records = {(row["name"], row["description"]) for row in rows
-                   if registry.available_path(row["path"])}
+                   if not excluded_record(dict(row)) and registry.available_path(row["path"])}
         connection.executemany("INSERT INTO search VALUES (?, ?, '', '')", sorted(records))
         connection.executemany(
             "INSERT INTO search VALUES (?, ?, ?, ?)",
@@ -190,11 +216,13 @@ def recommendations(registry, documents, query, limit, context=""):
         for name, description, summary, page, score in hits:
             if name in candidates:
                 continue
-            if len(raw_terms) >= 2 and not page:
+            if len(raw_terms) >= 2 and not page and score > -9.5:
                 blob_tokens = set(re.findall(r"[^\W_]+", f"{name} {description} {summary}".casefold()))
-                matched_terms = sum(1 for t in safe_terms if t in blob_tokens)
-                if matched_terms < 2 and score > -9.5:
-                    continue
+                exact_keys = {query_forms[term] for term in query_forms.keys() & blob_tokens}
+                if len(exact_keys) < 2:
+                    candidate_keys = {_plural_key(term) for term in blob_tokens}
+                    if len(query_keys & candidate_keys) < 2:
+                        continue
             if not registry.resolve([name])[0]["matches"]:
                 continue
             candidates[name] = {

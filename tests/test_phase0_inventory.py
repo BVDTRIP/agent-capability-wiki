@@ -86,7 +86,7 @@ def test_preserves_distinct_homonyms_with_different_digest(tmp_path):
     _create_inventory_db(
         vault / "output" / "inventory.sqlite",
         skills=[
-            ("code-review", "code-review", "Plugin code review", "plugin_cache", "superpowers", "1.0", str(tmp_path / "p" / "SKILL.md"), digest_a, 100, 50, "STANDARD"),
+            ("code-review", "code-review", "Plugin code review", "plugin_cache", "fixture-reviews", "1.0", str(tmp_path / "p" / "SKILL.md"), digest_a, 100, 50, "STANDARD"),
             ("code-review", "code-review", "Cold code review", "cold", "", "", str(tmp_path / "c" / "SKILL.md"), digest_b, 100, 60, "STANDARD"),
         ],
     )
@@ -97,7 +97,7 @@ def test_preserves_distinct_homonyms_with_different_digest(tmp_path):
     ids = {item["canonical_id"] for item in skill_items}
     namespaces = {item["namespace"] for item in skill_items}
     assert len(ids) == 2
-    assert "plugin_cache/superpowers" in namespaces
+    assert "plugin_cache/fixture-reviews" in namespaces
     assert "cold" in namespaces
     assert all(item["canonical_id"] != "skill::code-review" for item in skill_items)
 
@@ -143,7 +143,7 @@ def test_includes_all_capability_kinds(tmp_path):
             {
                 "status": "CONFIGURED",
                 "client": "antigravity",
-                "plugins": {"superpowers": "INSTALLED"},
+                "plugins": {"fixture-reviews": "INSTALLED"},
                 "mcp_servers": {"fastsh": "CONFIGURED"},
                 "cli": {"git": "INSTALLED"},
                 "agents": {"rhymeforge-specialist": "INSTALLED"},

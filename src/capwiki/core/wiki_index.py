@@ -1,14 +1,19 @@
-from collections import defaultdict
-from contextlib import closing
 import json
 import re
-from pathlib import Path
 import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
 
 from capwiki.config.paths import InstancePaths
 from capwiki.core.client_inventory import resolve_resource
-from capwiki.core.context_reranker import build_semantic_profile, classify_task_context, rerank_candidates
+from capwiki.core.context_reranker import (
+    build_semantic_profile,
+    classify_task_context,
+    rerank_candidates,
+)
 from capwiki.core.inventory import ROOTS
+from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
 from capwiki.core.phase0_inventory import CLIENT_TABLES, _norm_key, client_revision
 from capwiki.core.phase0_schema import _parse_frontmatter
@@ -23,7 +28,7 @@ AREAS = {
     "synthesis": "synthesis",
 }
 
-SCHEMA_VERSION = "v3-porter-contextual"
+SCHEMA_VERSION = "v3-porter-contextual-source-policy"
 SEARCH_COLUMNS = ("name", "aliases", "summary", "when_to_use", "domains", "capabilities", "body", "carbon", "graph")
 SEARCH_DDL = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5("
@@ -355,6 +360,8 @@ class WikiIndex:
         if page is None:
             return None
         fields = json.loads(row["metadata"])
+        if excluded_record(fields):
+            return None
         item = self.inventory.match_card(fields) if "canonical_id" in fields else None
         if item and self.db.execute(
             "SELECT count(*) FROM pages WHERE canonical_id=?", (row["canonical_id"],)
@@ -456,6 +463,12 @@ class WikiIndex:
         matches = (item.get("resolution") or {}).get("matches") or []
         return matches[0].get("digest") if matches and isinstance(matches[0], dict) else None
 
+    def _source_for_path(self, path):
+        if self.registry.policy is None or not path:
+            return None
+        root = self.registry.policy.matching_root(Path(path))
+        return next((src for src, base in self.registry.policy.roots if root == base and src.enabled), None)
+
     def _candidate_activity(self, item):
         client = self.catalog.get("client") if isinstance(self.catalog, dict) else None
         path = self._item_path(item)
@@ -464,13 +477,71 @@ class WikiIndex:
             return 6, False
         # The configured public source policy is authoritative; never replace a verified
         # binding using a name-only match from another namespace.
-        if self.registry.policy is not None and path:
-            root = self.registry.policy.matching_root(Path(path))
-            source = next((src for src, base in self.registry.policy.roots if root == base and src.enabled), None)
-            if source is not None:
-                active = source.tier in {"hot", "plugin"} and (not source.client or source.client == client)
-                return tier, active
+        source = self._source_for_path(path)
+        if source is not None:
+            active = source.tier in {"hot", "plugin"} and (not source.client or source.client == client)
+            return tier, active
         return tier, bool(client in {"codex", "antigravity"} and tier in (0, 1, 2))
+
+    @classmethod
+    def _preference_key(cls, item):
+        return (
+            item["canonical_id"], item["wiki_page"], cls._item_path(item),
+            cls._item_digest(item), item.get("matched_domain"),
+        )
+
+    def _client_preference_evidence(self, items):
+        evidence = {}
+        for item in items:
+            if (item["kind"] != "skill" or (item.get("resolution") or {}).get("status") != "FOUND"
+                    or item["rerank_utility"] <= 0 or not item.get("matched_domain")):
+                continue
+            key = self._preference_key(item)
+            canonical_id, _, path, digest, _ = key
+            binding = self.inventory.items.get(canonical_id)
+            # A resolved mirror can share the content revision without originating the card.
+            if not path or not binding or path != binding["source_path"] or digest != binding["digest"]:
+                continue
+            source = self._source_for_path(path)
+            namespace_id = f"skill::{binding['namespace']}/"
+            if source is not None and source.tier == "cold":
+                continue
+            if source is not None and source.client:
+                client = source.client
+            elif self._client_tier(namespace_id, "codex", path) in (0, 1):
+                client = "codex"
+            elif namespace_id.startswith(("skill::antigravity", "skill::opencode")):
+                client = "foreign"
+            else:
+                continue
+            evidence[key] = (client, item["rerank_utility"])
+        return evidence
+
+    @classmethod
+    def _prefer_codex_skills(cls, ranked, evidence):
+        """Prefer a verified Codex binding with comparable same-domain contextual utility."""
+        for position, item in enumerate(ranked):
+            key = cls._preference_key(item)
+            client, utility = evidence.get(key, (None, 0))
+            if client != "codex":
+                continue
+            insertion = position
+            while insertion > 0:
+                previous = ranked[insertion - 1]
+                previous_key = cls._preference_key(previous)
+                previous_client, previous_utility = evidence.get(previous_key, (None, 0))
+                if (previous_client in (None, "codex") or key[-1] != previous_key[-1]
+                        or utility * 3 < previous_utility * 2):
+                    break
+                # Preserve a stronger score from semantic fusion or feedback.
+                if item["score"] > previous["score"] and (
+                    previous.get("ranking_reason", "").startswith("hybrid_")
+                    or previous.get("memory_boost", 0) > item.get("memory_boost", 0)
+                ):
+                    break
+                insertion -= 1
+            if insertion != position:
+                ranked.insert(insertion, ranked.pop(position))
 
     def search(self, words, limit, *, carbon=True, graph=True, excluded=(), dedup=True,
                rank_candidates=None, candidate_allowed=None, query="", context=""):
@@ -506,6 +577,8 @@ class WikiIndex:
                     break
         if carbon:
             results = rerank_candidates(task_ctx, results)
+        # Capture contextual evidence before optional fusion changes score units or adds candidates.
+        evidence = self._client_preference_evidence(results) if carbon and caller_client == "codex" else {}
         if rank_candidates is not None:
             results = rank_candidates(self, results, candidate_allowed, limit)
         # Exposed metadata stays compact; semantic profiles are ranking internals.
@@ -521,6 +594,8 @@ class WikiIndex:
                         item["canonical_id"],
                     )
                 )
+            if evidence:
+                self._prefer_codex_skills(results, evidence)
             return results[:limit]
 
         groups = {}
@@ -555,7 +630,10 @@ class WikiIndex:
                 pair[1]["canonical_id"],
             )
         )
-        return [winner for _, winner in deduped[:limit]]
+        winners = [winner for _, winner in deduped]
+        if evidence:
+            self._prefer_codex_skills(winners, evidence)
+        return winners[:limit]
 
 
 def refresh_index(vault, registry):

@@ -15,7 +15,7 @@ class WorkflowCatalogTests(unittest.TestCase):
         try:
             check = validate_workflows(reg)
             self.assertTrue(check["valid"], f"Missing workflow skills: {check['missing_skills']}")
-            self.assertGreaterEqual(check["workflow_count"], 6)
+            self.assertGreaterEqual(check["workflow_count"], 4)
         finally:
             reg.close()
 
@@ -26,15 +26,15 @@ class WorkflowCatalogTests(unittest.TestCase):
         self.assertEqual(wf_it["max_skills_per_step"], 1)
 
         wf_en = suggest_workflow(
-            [{"requested": "systematic-debugging"}],
+            [{"requested": "hyperframes"}],
             [],
-            {"verification-before-completion"},
-            query="investigate test failure root cause",
+            {"make-a-video"},
+            query="render an mp4 video with hyperframes and color grade",
         )
         self.assertIsNotNone(wf_en)
-        self.assertEqual(wf_en["pattern"], "debugging-and-regression")
-        self.assertNotIn("verification-before-completion", wf_en["complementary"])
-        self.assertIn("test-driven-development", wf_en["complementary"])
+        self.assertEqual(wf_en["pattern"], "video-production-pipeline")
+        self.assertNotIn("make-a-video", wf_en["complementary"])
+        self.assertIn("media-use", wf_en["complementary"])
 
 
 if __name__ == "__main__":

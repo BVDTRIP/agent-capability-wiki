@@ -10,9 +10,9 @@ VAULT = Path(__file__).resolve().parents[2]
 class RouterCliContractTests(unittest.TestCase):
     def test_request_json_cli_contract_and_workflow(self):
         payload = {
-            "requested": ["systematic-debugging", "mcp:fastsh"],
+            "requested": ["hyperframes", "mcp:fastsh"],
             "excluded": ["graphify"],
-            "task": "correggere una regressione complessa",
+            "task": "montaggio video mp4 con hyperframes e color grade",
             "discover_additional": True,
             "client": "antigravity",
         }
@@ -26,7 +26,7 @@ class RouterCliContractTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         data = json.loads(proc.stdout)
         req_names = [r["requested"] for r in data["requested"]]
-        self.assertEqual(req_names, ["systematic-debugging", "mcp:fastsh"])
+        self.assertEqual(req_names, ["hyperframes", "mcp:fastsh"])
         self.assertEqual(data["excluded"], ["graphify"])
         rec_names = [r["name"] for r in data["recommendations"]]
         self.assertNotIn("graphify", rec_names)

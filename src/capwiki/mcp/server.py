@@ -213,7 +213,18 @@ def _search_activity(query, context, requested, excluded, limit, client, fusion,
     return raw, activity
 
 
-@mcp.tool(title="Skill Discovery", meta=SEARCH_UI_META)
+# All four tools may refresh generated index entries; none modifies source skill files.
+# Engine-backed tools may query a configured external semantic provider (including Ollama availability checks).
+@mcp.tool(
+    title="Skill Discovery",
+    meta=SEARCH_UI_META,
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+)
 def search_skills(
     query: Annotated[str, Field(description="Concise English technical task keywords.")] = "",
     scope: Annotated[str, Field(description="'task' for targeted work; 'plan' for multi-phase workflows.")] = "task",
@@ -391,7 +402,16 @@ def _read_bounded_text(path: Path, *, fingerprint=False) -> tuple[str, int, bool
     return text, min(len(raw_bytes), MAX_SKILL_BYTES), False, digest
 
 
-@mcp.tool(title="Read Skill", meta={"ui": {"resourceUri": APP_URI}})
+@mcp.tool(
+    title="Read Skill",
+    meta={"ui": {"resourceUri": APP_URI}},
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+)
 def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
     """Safely load a SKILL.md by canonical_id or skill name (no arbitrary filesystem paths allowed)."""
     match, canonical_id, err = _resolve_skill_entry(identifier, _default_client(client))
@@ -455,9 +475,17 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
     )
 
 
-@mcp.tool(title="Read Skill Resource")
+@mcp.tool(
+    title="Read Skill Resource",
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+)
 def read_skill_resource(identifier: str, relative_path: str, client: str | None = None) -> CallToolResult:
-    """Read-only loader for accessory files inside a skill's directory (scripts/, references/, assets/)."""
+    """Read an accessory file (scripts/, references/, assets/); may refresh the local skill index."""
     rel = (relative_path or "").strip().replace("\\", "/")
     if not rel or rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
         return CallToolResult(
@@ -489,7 +517,15 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
     )
 
 
-@mcp.tool(title="Record Skill Feedback")
+@mcp.tool(
+    title="Record Skill Feedback",
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+)
 def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown", query: str = "", content_sha256: str | None = None) -> dict[str, Any]:
     """Record a single revision-bound outcome in the original usage ledger."""
     if not _telemetry_enabled():

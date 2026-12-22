@@ -10,10 +10,10 @@
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
-    "@astryxdesign/cli": "0.7.23",
-    "@astryxdesign/core": "0.7.23",
-    "@astryxdesign/theme-neutral": "0.7.23",
-    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@astryxdesign/cli": "0.7.30",
+    "@astryxdesign/core": "0.7.30",
+    "@astryxdesign/theme-neutral": "0.7.30",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
     "@stylexjs/stylex": "^0.19.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
@@ -22,8 +22,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "5.2.0",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
     "vite-plugin-singlefile": "^2.3.4"
   }
 }

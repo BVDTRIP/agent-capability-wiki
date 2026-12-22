@@ -16,6 +16,7 @@ Discover the right capability, load only what matters, and keep a traceable reco
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 [![Stage](https://img.shields.io/badge/Stage-early%20development-orange)](#project-status)
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/bvdtrip/agent-capability-wiki?utm_source=readme&utm_medium=badge)
 
 [**Get started**](#quickstart) · [See the system](#how-capwiki-works) · [Watch demos](#product-tour) · [Connect an agent](#connect-your-agent) · [Read the architecture](#architecture)
 

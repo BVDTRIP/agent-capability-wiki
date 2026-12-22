@@ -23,6 +23,7 @@ from mcp.types import CallToolResult, TextContent
 
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig
+import json
 from capwiki.mcp.activity_presenter import normalize_router_payload, render_markdown
 from capwiki.core.subrouter_index import family_context_for_skill, suggest_subrouters
 

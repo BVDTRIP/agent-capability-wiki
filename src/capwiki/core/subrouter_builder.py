@@ -19,7 +19,8 @@ _NS_PRIORITY = {
     "shared_warm": 4,
     "codex_warm": 5,
     "opencode_warm": 6,
-    "cold": 7,
+    "claude_code_warm": 7,
+    "cold": 8,
 }
 
 # Known multi-word family prefixes checked before single-token prefix grouping
@@ -59,8 +60,8 @@ def _ns_rank(item: dict[str, Any]) -> tuple[int, str]:
     if ns in _NS_PRIORITY:
         return (_NS_PRIORITY[ns], str(item.get("canonical_id") or ""))
     if ns.startswith("plugin_cache"):
-        return (8, str(item.get("canonical_id") or ""))
-    return (9, str(item.get("canonical_id") or ""))
+        return (9, str(item.get("canonical_id") or ""))
+    return (10, str(item.get("canonical_id") or ""))
 
 
 def _revision(item: dict[str, Any]) -> str | None:

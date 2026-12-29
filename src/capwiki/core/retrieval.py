@@ -1,7 +1,9 @@
+import copy
 import json
 import re
 import sqlite3
 import subprocess
+import threading
 from pathlib import Path
 
 import yaml
@@ -251,25 +253,90 @@ def recommendations(registry, documents, query, limit, context=""):
 
 
 DEFAULT_WORKFLOWS_PATH = Path(__file__).resolve().parent / "workflows.json"
-_WORKFLOW_CACHE = {"path": None, "mtime": None, "data": []}
+_WORKFLOW_CACHE = {"key": None, "data": []}
+_WORKFLOW_CACHE_LOCK = threading.Lock()
 
 
-def load_workflows(workflows_path=None):
+def _keyword_matches(keyword: str, text: str) -> bool:
+    kw = (keyword or "").strip()
+    if not kw or not text:
+        return False
+    pattern = rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _safe_mtime_ns(path: Path | None) -> int | None:
+    if path is None:
+        return None
+    try:
+        return path.stat().st_mtime_ns if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _valid_workflow_id(wf) -> str | None:
+    if not isinstance(wf, dict):
+        return None
+    wf_id = wf.get("id")
+    if isinstance(wf_id, str) and wf_id.strip():
+        return wf_id.strip()
+    return None
+
+
+def load_workflows(workflows_path=None, vault=None):
     path = Path(workflows_path) if workflows_path else DEFAULT_WORKFLOWS_PATH
-    if not path.is_file():
+    local_path = (Path(vault) / "output/workflows.local.json") if vault is not None else None
+    base_mtime = _safe_mtime_ns(path)
+    local_mtime = _safe_mtime_ns(local_path)
+    if base_mtime is None and local_mtime is None:
         return []
-    mtime = path.stat().st_mtime_ns
-    if _WORKFLOW_CACHE["path"] == path and _WORKFLOW_CACHE["mtime"] == mtime:
-        return _WORKFLOW_CACHE["data"]
-    data = json.loads(path.read_text(encoding="utf-8-sig")).get("workflows", [])
-    _WORKFLOW_CACHE.update({"path": path, "mtime": mtime, "data": data})
-    return data
+    cache_key = (path, base_mtime, local_path if local_mtime is not None else None, local_mtime)
+    with _WORKFLOW_CACHE_LOCK:
+        if _WORKFLOW_CACHE["key"] == cache_key:
+            return copy.deepcopy(_WORKFLOW_CACHE["data"])
+
+    base_workflows = []
+    if base_mtime is not None:
+        try:
+            raw_base = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(raw_base, dict) and isinstance(raw_base.get("workflows"), list):
+                base_workflows = [wf for wf in raw_base["workflows"] if _valid_workflow_id(wf)]
+        except (OSError, ValueError):
+            base_workflows = []
+
+    merged = list(base_workflows)
+    if local_mtime is not None and local_path is not None:
+        try:
+            raw_local = json.loads(local_path.read_text(encoding="utf-8-sig"))
+            local_workflows = raw_local.get("workflows", []) if isinstance(raw_local, dict) else []
+            if isinstance(local_workflows, list):
+                index_by_id = {}
+                for idx, wf in enumerate(merged):
+                    wf_id = _valid_workflow_id(wf)
+                    if wf_id is not None:
+                        index_by_id[wf_id] = idx
+                for lwf in local_workflows:
+                    wf_id = _valid_workflow_id(lwf)
+                    if wf_id is None:
+                        continue
+                    if wf_id in index_by_id:
+                        merged[index_by_id[wf_id]] = lwf
+                    else:
+                        index_by_id[wf_id] = len(merged)
+                        merged.append(lwf)
+        except (OSError, ValueError):
+            pass
+
+    with _WORKFLOW_CACHE_LOCK:
+        _WORKFLOW_CACHE["key"] = cache_key
+        _WORKFLOW_CACHE["data"] = copy.deepcopy(merged)
+    return copy.deepcopy(merged)
 
 
-def validate_workflows(registry, workflows_path=None):
+def validate_workflows(registry, workflows_path=None, vault=None):
     """Verify every skill_name referenced in workflows.json exists in the skill registry."""
     missing = []
-    workflows = load_workflows(workflows_path)
+    workflows = load_workflows(workflows_path, vault=vault)
     for wf in workflows:
         for step in wf.get("steps", []):
             skill = step.get("skill_name", "")
@@ -278,31 +345,75 @@ def validate_workflows(registry, workflows_path=None):
     return {"valid": not missing, "workflow_count": len(workflows), "missing_skills": missing}
 
 
-def suggest_workflow(requested, recs, excluded_keys, *, query="", workflows_path=None):
+def suggest_workflow(requested, recs, excluded_keys, *, query="", workflows_path=None, vault=None, client=None):
     """Match a declarative workflow template from workflows.json by active skills or IT/EN keywords."""
-    workflows = load_workflows(workflows_path)
+    workflows = load_workflows(workflows_path, vault=vault)
     if not workflows:
         return None
     names = {normalized(r["requested"]) for r in requested} | {normalized(r["name"]) for r in recs}
-    q_low = (query or "").casefold()
+    q_text = query or ""
+    norm_client = str(client).strip().lower().replace("_", "-") if client else None
     best = None
     best_score = 0
     for wf in workflows:
-        step_skills = [normalized(s["skill_name"]) for s in wf.get("steps", []) if s.get("skill_name")]
+        if not isinstance(wf, dict) or not wf.get("id"):
+            continue
+        runtime_scope = wf.get("runtime_scope")
+        if norm_client and isinstance(runtime_scope, list) and runtime_scope:
+            allowed = {str(c).strip().lower().replace("_", "-") for c in runtime_scope}
+            if norm_client not in allowed:
+                continue
+        raw_steps = wf.get("steps")
+        step_list = raw_steps if isinstance(raw_steps, list) else []
+        step_skills = [
+            normalized(s["skill_name"])
+            for s in step_list
+            if isinstance(s, dict) and isinstance(s.get("skill_name"), str) and s["skill_name"].strip()
+        ]
         skill_hits = sum(1 for s in step_skills if s in names)
-        kw_hits = sum(1 for kw in wf.get("trigger_keywords", []) if kw.casefold() in q_low)
+        raw_kws = wf.get("trigger_keywords")
+        kw_list = raw_kws if isinstance(raw_kws, list) else []
+        kw_hits = sum(1 for kw in kw_list if isinstance(kw, str) and _keyword_matches(kw, q_text))
         score = skill_hits * 3 + kw_hits * 2
         if score > best_score:
             best_score = score
             best = wf
     if not best:
         return None
-    max_per_step = int(best.get("max_skills_per_step", 1))
-    steps = [
-        {"role": s["role"], "skill_name": s["skill_name"]}
-        for s in best.get("steps", [])
-        if normalized(s["skill_name"]) not in excluded_keys
-    ]
+    raw_max = best.get("max_skills_per_step", 1)
+    try:
+        max_per_step = max(1, int(raw_max)) if not isinstance(raw_max, bool) else 1
+    except (TypeError, ValueError):
+        max_per_step = 1
+    role_counts: dict[str, int] = {}
+    seen_role_skill: set[tuple[str, str]] = set()
+    steps = []
+    raw_best_steps = best.get("steps")
+    for s in (raw_best_steps if isinstance(raw_best_steps, list) else []):
+        if not isinstance(s, dict):
+            continue
+        skill_name = s.get("skill_name")
+        role = s.get("role")
+        if not isinstance(skill_name, str) or not skill_name.strip():
+            continue
+        if not isinstance(role, str) or not role.strip():
+            continue
+        norm_skill = normalized(skill_name)
+        role_key = role.strip().casefold()
+        if norm_skill in excluded_keys:
+            continue
+        if (role_key, norm_skill) in seen_role_skill:
+            continue
+        if role_counts.get(role_key, 0) >= max_per_step:
+            continue
+        seen_role_skill.add((role_key, norm_skill))
+        role_counts[role_key] = role_counts.get(role_key, 0) + 1
+        entry = {"role": role, "skill_name": skill_name}
+        if "canonical_id" in s and s["canonical_id"] is not None:
+            entry["canonical_id"] = s["canonical_id"]
+        if "fallback_skill" in s and s["fallback_skill"] is not None:
+            entry["fallback_skill"] = s["fallback_skill"]
+        steps.append(entry)
     complementary = [
         s["skill_name"] for s in steps
         if normalized(s["skill_name"]) not in names
@@ -331,7 +442,7 @@ def _match_tier(match, caller_client):
             return 2
         if source.startswith("plugin_cache") or match.get("plugin"):
             return 3
-        if source.startswith(("codex", "opencode")):
+        if source.startswith(("codex", "opencode", "claude_code")):
             return 4
         return 2
     if caller_client == "codex":
@@ -343,9 +454,29 @@ def _match_tier(match, caller_client):
             return 2
         if source.startswith("antigravity_plugins") or match.get("plugin"):
             return 3
-        if source.startswith(("antigravity", "opencode")):
+        if source.startswith(("antigravity", "opencode", "claude_code")):
             return 4
         return 2
+    if caller_client == "opencode":
+        if source.startswith("opencode") or "\\.config\\opencode\\" in path or "/.config/opencode/" in path:
+            return 0
+        if source.startswith("shared_warm") or "\\.agents\\skills\\" in path or "/.agents/skills/" in path:
+            return 1
+        if source.startswith(("plugin_cache", "antigravity_plugins")) or match.get("plugin"):
+            return 2
+        if source.startswith(("antigravity", "codex", "claude_code", "builtin")):
+            return 3
+        return 3
+    if caller_client == "claude-code":
+        if source.startswith("claude_code") or "\\.claude\\" in path or "/.claude/" in path:
+            return 0
+        if source.startswith("shared_warm") or "\\.agents\\skills\\" in path or "/.agents/skills/" in path:
+            return 1
+        if source.startswith(("plugin_cache", "antigravity_plugins")) or match.get("plugin"):
+            return 2
+        if source.startswith(("antigravity", "codex", "opencode", "builtin")):
+            return 3
+        return 3
     return 2
 
 
@@ -365,21 +496,24 @@ def route(
     dedup=True,
     rank_candidates=None,
     context="",
+    vault=None,
+    client=None,
 ):
     if wiki_index is None and wiki_directory is not None and native_vault is None:
         directory = Path(wiki_directory).resolve()
         if directory.parts[-3:-1] == ("wiki", "entities"):
-            vault = directory.parents[2]
-            if (vault / "output/phase0-canonical-inventory.json").is_file():
+            inferred_vault = directory.parents[2]
+            if (inferred_vault / "output/phase0-canonical-inventory.json").is_file():
                 from contextlib import closing
 
-                with closing(WikiIndex(vault, registry, client_catalog)) as index:
+                with closing(WikiIndex(inferred_vault, registry, client_catalog)) as index:
                     index.ensure()
                     return route(
                         registry, wiki_directory, query, explicit_names, limit,
                         client_catalog=client_catalog, excluded_names=excluded_names,
                         discover_additional=discover_additional, wiki_index=index,
                         dedup=dedup, rank_candidates=rank_candidates, context=context,
+                        vault=vault or inferred_vault, client=client,
                     )
     documents, diagnostics = knowledge(registry, wiki_directory) if wiki_index is None else ({}, [])
     aliases = wiki_index if wiki_index is not None else {}
@@ -550,7 +684,13 @@ def route(
         "diagnostics": diagnostics,
     }
     if discover_additional:
-        wf = suggest_workflow(requested, ranked, excluded_keys, query=query)
+        eff_client = client or (client_catalog.get("client") if isinstance(client_catalog, dict) else None)
+        eff_vault = vault or (getattr(wiki_index, "vault", None) if wiki_index is not None else None) or native_vault
+        if eff_vault is None and wiki_directory is not None:
+            _dir = Path(wiki_directory).resolve()
+            if _dir.parts[-3:-1] == ("wiki", "entities"):
+                eff_vault = _dir.parents[2]
+        wf = suggest_workflow(requested, ranked, excluded_keys, query=query, vault=eff_vault, client=eff_client)
         if wf is not None:
             out["workflow"] = wf
         if wiki_index is not None:
@@ -588,6 +728,8 @@ def route_structured(
     dedup=True,
     rank_candidates=None,
     context="",
+    vault=None,
+    client=None,
 ):
     return route(
         registry,
@@ -604,6 +746,8 @@ def route_structured(
         dedup=dedup,
         rank_candidates=rank_candidates,
         context=context or str(payload.get("context") or ""),
+        vault=vault,
+        client=client,
     )
 
 

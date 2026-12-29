@@ -87,6 +87,7 @@ SOURCE_PRIORITY = {
     "antigravity_warm": 20,
     "shared_warm": 30,
     "opencode_warm": 40,
+    "claude_code_warm": 45,
     "codex_warm": 50,
     "plugin_cache": 60,
     "cold": 70,

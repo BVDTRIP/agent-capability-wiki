@@ -2,7 +2,7 @@ import hashlib
 from pathlib import Path
 
 
-SUPPORTED_CLIENTS = {"codex", "antigravity"}
+SUPPORTED_CLIENTS = {"antigravity", "codex", "opencode", "claude-code", "locally-uncensored"}
 
 
 def _check(record, client, include_instructions):

@@ -1,9 +1,12 @@
 {
-  "version": 2,
+  "version": 3,
   "workflows": [
     {
       "id": "codebase-architecture-audit",
-      "trigger_keywords": ["architettura", "knowledge graph", "grafo", "dipendenze", "codebase audit", "esplora codebase"],
+      "trigger_keywords": [
+        "architettura", "knowledge graph", "grafo", "dipendenze", "codebase audit", "esplora codebase",
+        "architecture", "dependency graph", "dependencies", "explore codebase", "codebase architecture"
+      ],
       "max_skills_per_step": 1,
       "steps": [
         {"role": "mappa-grafo", "skill_name": "graphify"},
@@ -13,7 +16,10 @@
     },
     {
       "id": "video-production-pipeline",
-      "trigger_keywords": ["video", "mp4", "hyperframes", "montaggio", "color grade", "replica video", "footage"],
+      "trigger_keywords": [
+        "video", "mp4", "hyperframes", "montaggio", "color grade", "replica video", "footage", "cinematografia", "storyboard", "impeccable",
+        "video editing", "color grading", "cinematography", "video production", "motion graphics"
+      ],
       "max_skills_per_step": 1,
       "steps": [
         {"role": "creazione-video", "skill_name": "make-a-video"},
@@ -23,7 +29,10 @@
     },
     {
       "id": "obsidian-knowledge-workflow",
-      "trigger_keywords": ["obsidian", "vault", "wikilink", "canvas", "mappa mentale", "note markdown"],
+      "trigger_keywords": [
+        "obsidian", "vault", "wikilink", "canvas", "mappa mentale", "note markdown",
+        "obsidian vault", "mind map", "markdown notes", "knowledge base"
+      ],
       "max_skills_per_step": 1,
       "steps": [
         {"role": "operazioni-vault", "skill_name": "obsidian-cli"},
@@ -33,7 +42,10 @@
     },
     {
       "id": "prompt-and-writing-refinement",
-      "trigger_keywords": ["ottimizza prompt", "riscrivi prompt", "ai slop", "scrittura umana", "semplifica", "over-engineering"],
+      "trigger_keywords": [
+        "ottimizza prompt", "riscrivi prompt", "ai slop", "scrittura umana", "semplifica", "over-engineering",
+        "optimize prompt", "rewrite prompt", "human writing", "simplify", "prompt engineering"
+      ],
       "max_skills_per_step": 1,
       "steps": [
         {"role": "ingegneria-prompt", "skill_name": "prompt-engineer"},

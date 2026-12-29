@@ -17,6 +17,7 @@ STAGE_FILES = {
 
 VALID_EVENTS = frozenset({"recommended", "selected"})
 VALID_OUTCOMES = frozenset({"", "used", "useful", "ignored"})
+ALLOWED_CLIENTS = frozenset({"unknown", "generic", "codex", "antigravity", "opencode", "claude-code", "locally-uncensored", "cursor", "gemini_cli"})
 
 
 def _append(vault, stage, record):
@@ -67,7 +68,7 @@ def list_stage(vault, stage):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task="", recorded_at=None):
+def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task="", recorded_at=None, client=None):
     """Record router exposure (`recommended`) separately from real usage (`selected`)."""
     if excluded_legacy_feedback(skill):
         return {"skipped": True, "reason": "excluded_skill_source"}
@@ -78,7 +79,7 @@ def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task=
     if outcome_norm not in VALID_OUTCOMES:
         raise ValueError(f"Unsupported usage outcome: {outcome!r}")
     ts = recorded_at or datetime.now(timezone.utc).isoformat()
-    return _append(vault, "USAGE", {
+    record = {
         "stage": "USAGE",
         "skill": (skill or "").strip(),
         "event": event_norm,
@@ -86,7 +87,13 @@ def record_usage_event(vault, skill, event, *, tier="unknown", outcome="", task=
         "tier": (tier or "unknown").strip().lower(),
         "task": (task or "")[:160],
         "recorded_at": ts,
-    })
+    }
+    if client is not None:
+        norm_client = str(client).strip().lower().replace("_", "-")
+        if norm_client == "gemini-cli":
+            norm_client = "gemini_cli"
+        record["client"] = norm_client if norm_client in ALLOWED_CLIENTS else "unknown"
+    return _append(vault, "USAGE", record)
 
 
 def lifecycle_usage_record(entry, *, tier="unknown", outcome=None):

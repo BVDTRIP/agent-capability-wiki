@@ -510,7 +510,7 @@ class WikiIndex:
                 return 5
             if cid.startswith("skill::awesome_index/"):
                 return 6
-            if cid.startswith(("skill::codex", "skill::opencode")):
+            if cid.startswith(("skill::codex", "skill::opencode", "skill::claude_code")) or "\\.claude\\" in p:
                 return 7
             return 8
         if caller_client == "codex":
@@ -526,9 +526,55 @@ class WikiIndex:
                 return 4
             if cid.startswith("skill::awesome_index/"):
                 return 5
-            if cid.startswith(("skill::antigravity", "skill::opencode")):
+            if cid.startswith(("skill::antigravity", "skill::opencode", "skill::claude_code")) or "\\.claude\\" in p:
                 return 6
             return 7
+        if caller_client == "opencode":
+            if cid.startswith("skill::opencode") or "\\.config\\opencode\\" in p or "/.config/opencode/" in p:
+                return 0
+            if cid.startswith("skill::shared_warm/") or ("\\.agents\\skills\\" in p and "cold" not in p) or ("/.agents/skills/" in p and "cold" not in p):
+                return 1
+            if (
+                cid.startswith(("skill::plugin_cache/", "skill::antigravity_plugins/", "skill::antigravity_builtin_plugins/"))
+                or "\\.codex\\plugins\\" in p
+                or "\\.gemini\\config\\plugins\\" in p
+            ):
+                return 2
+            if cid.startswith(("skill::cold/", "skill::cold_index/", "skill::cold_mirror/")):
+                return 5
+            if cid.startswith("skill::awesome_index/"):
+                return 6
+            if (
+                cid.startswith(("skill::antigravity", "skill::codex", "skill::claude_code", "skill::builtin"))
+                or "\\.gemini\\" in p
+                or "\\.codex\\" in p
+                or "\\.claude\\" in p
+            ):
+                return 7
+            return 5
+        if caller_client == "claude-code":
+            if cid.startswith("skill::claude_code") or "\\.claude\\" in p or "/.claude/" in p:
+                return 0
+            if cid.startswith("skill::shared_warm/") or ("\\.agents\\skills\\" in p and "cold" not in p) or ("/.agents/skills/" in p and "cold" not in p):
+                return 1
+            if (
+                cid.startswith(("skill::plugin_cache/", "skill::antigravity_plugins/", "skill::antigravity_builtin_plugins/"))
+                or "\\.codex\\plugins\\" in p
+                or "\\.gemini\\config\\plugins\\" in p
+            ):
+                return 2
+            if cid.startswith(("skill::cold/", "skill::cold_index/", "skill::cold_mirror/")):
+                return 5
+            if cid.startswith("skill::awesome_index/"):
+                return 6
+            if (
+                cid.startswith(("skill::antigravity", "skill::codex", "skill::opencode", "skill::builtin"))
+                or "\\.gemini\\" in p
+                or "\\.codex\\" in p
+                or "\\.config\\opencode\\" in p
+            ):
+                return 7
+            return 5
         return 3
 
     @staticmethod
@@ -559,7 +605,7 @@ class WikiIndex:
         if source is not None:
             active = source.tier in {"hot", "plugin"} and (not source.client or source.client == client)
             return tier, active
-        return tier, bool(client in {"codex", "antigravity"} and tier in (0, 1, 2))
+        return tier, bool(client in {"codex", "antigravity", "opencode", "claude-code"} and tier in (0, 1, 2))
 
     @classmethod
     def _preference_key(cls, item):
@@ -588,7 +634,7 @@ class WikiIndex:
                 client = source.client
             elif self._client_tier(namespace_id, "codex", path) in (0, 1):
                 client = "codex"
-            elif namespace_id.startswith(("skill::antigravity", "skill::opencode")):
+            elif namespace_id.startswith(("skill::antigravity", "skill::opencode", "skill::claude_code")):
                 client = "foreign"
             else:
                 continue

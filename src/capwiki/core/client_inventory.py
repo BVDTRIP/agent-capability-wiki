@@ -128,6 +128,128 @@ def load_antigravity_catalog(
     }
 
 
+def _extract_mcp_servers_from_json(raw: dict, keys=("mcp", "mcpServers")) -> dict[str, str]:
+    mcp_servers: dict[str, str] = {}
+    for key in keys:
+        servers = raw.get(key)
+        if not isinstance(servers, dict):
+            continue
+        for name, cfg in servers.items():
+            if not isinstance(cfg, dict):
+                continue
+            enabled = cfg.get("enabled")
+            disabled = cfg.get("disabled")
+            if enabled is False or disabled is True:
+                mcp_servers[name] = "DISABLED"
+            elif enabled is True:
+                mcp_servers[name] = "ENABLED"
+            else:
+                mcp_servers[name] = "CONFIGURED"
+    return mcp_servers
+
+
+def load_opencode_catalog(config_dir=None, cli_names=DEFAULT_CLI_NAMES):
+    base = Path(config_dir) if config_dir is not None else Path.home() / ".config/opencode"
+    mcp_servers: dict[str, str] = {}
+    status = "MISSING"
+    parsed_any_config = False
+    unreadable_config = False
+
+    for cfg_name in ("opencode.json", "config.json"):
+        cfg_path = base / cfg_name
+        if not cfg_path.is_file():
+            continue
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                unreadable_config = True
+                continue
+            mcp_servers.update(_extract_mcp_servers_from_json(raw))
+            parsed_any_config = True
+        except (OSError, ValueError):
+            unreadable_config = True
+
+    manifests = _scan_manifests(base / "plugins")
+    agents = _scan_named_files([base / "agents"], ".md")
+    workflows = _scan_named_files([base / "commands", base / "workflows"], ".md")
+    cli = _scan_cli(cli_names)
+
+    if parsed_any_config:
+        status = "CONFIGURED"
+    elif unreadable_config:
+        status = "UNREADABLE"
+    elif manifests or agents or workflows:
+        status = "CONFIGURED"
+    elif base.is_dir() and cli:
+        status = "CONFIGURED"
+
+    return {
+        "status": status,
+        "client": "opencode",
+        "plugins": {k: "INSTALLED" for k in manifests},
+        "mcp_servers": mcp_servers,
+        "cli": cli,
+        "agents": agents,
+        "workflows": workflows,
+        "manifests": manifests,
+    }
+
+
+def load_claude_code_catalog(config_dir=None, cli_names=DEFAULT_CLI_NAMES):
+    base = Path(config_dir) if config_dir is not None else Path.home() / ".claude"
+    mcp_servers: dict[str, str] = {}
+    plugins: dict[str, str] = {}
+    status = "MISSING"
+    parsed_any_config = False
+    unreadable_config = False
+
+    for cfg_name in ("settings.json", ".mcp.json"):
+        cfg_path = base / cfg_name
+        if not cfg_path.is_file():
+            continue
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                unreadable_config = True
+                continue
+            mcp_servers.update(_extract_mcp_servers_from_json(raw, keys=("mcpServers",)))
+            enabled_plugins = raw.get("enabledPlugins")
+            if isinstance(enabled_plugins, dict):
+                for name, flag in enabled_plugins.items():
+                    if isinstance(flag, bool):
+                        plugins[name] = "ENABLED" if flag else "DISABLED"
+            parsed_any_config = True
+        except (OSError, ValueError):
+            unreadable_config = True
+
+    manifests = _scan_manifests(base / "plugins")
+    for k in manifests:
+        plugins.setdefault(k, "INSTALLED")
+    agents = _scan_named_files([base / "agents"], ".md")
+    workflows = _scan_named_files([base / "commands"], ".md")
+    cli = _scan_cli(cli_names)
+
+    if parsed_any_config:
+        status = "CONFIGURED"
+    elif unreadable_config:
+        status = "UNREADABLE"
+    elif manifests or agents or workflows:
+        status = "CONFIGURED"
+    elif base.is_dir() and cli:
+        status = "CONFIGURED"
+
+    return {
+        "status": status,
+        "client": "claude-code",
+        "plugins": plugins,
+        "mcp_servers": mcp_servers,
+        "cli": cli,
+        "agents": agents,
+        "workflows": workflows,
+        "manifests": manifests,
+    }
+
+
 def plugin_enablement(catalog, plugin, marketplace):
     if not plugin or not marketplace:
         return "UNKNOWN"

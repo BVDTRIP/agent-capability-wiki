@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from fastmcp import FastMCP
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from capwiki.config.paths import InstancePaths
 from capwiki.config.settings import CapWikiConfig
@@ -50,7 +50,12 @@ def _load_verified_inventory() -> dict[str, dict[str, Any]]:
     by_id = {x["canonical_id"]: x for x in items if isinstance(x, dict) and isinstance(x.get("canonical_id"), str)}
     _SUBROUTER_INVENTORY_CACHE = (key, by_id)
     return by_id
-from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
+from capwiki.core.client_inventory import (
+    load_antigravity_catalog,
+    load_claude_code_catalog,
+    load_codex_catalog,
+    load_opencode_catalog,
+)
 from capwiki.core.feedback import lifecycle_usage_record, recall_memory_skills, record_usage_event
 from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.source_policy_superpowers import excluded_identifier
@@ -66,6 +71,19 @@ UI_BUNDLE = _PKG_UI_BUNDLE if _PKG_UI_BUNDLE.is_file() else _DEV_UI_BUNDLE
 MAX_SKILL_BYTES = 100 * 1024
 
 mcp = FastMCP("capability-wiki")
+
+_READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    readOnlyHint=True,
+    destructiveHint=False,
+    idempotentHint=True,
+    openWorldHint=False,
+)
+_FEEDBACK_ANNOTATIONS = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=False,
+    idempotentHint=False,
+    openWorldHint=False,
+)
 
 SEARCH_UI_META = {
     "ui": {"resourceUri": APP_URI},
@@ -105,12 +123,33 @@ def skill_discovery_app_html() -> str:
     return "<html><body><p>UI bundle non trovato. Esegui <code>npm run build</code> in ui/.</p></body></html>"
 
 
-_KNOWN_CLIENTS = {"antigravity", "codex", "claude_code", "opencode", "gemini_cli", "cursor", "generic"}
+_KNOWN_CLIENTS = {
+    "antigravity",
+    "codex",
+    "claude-code",
+    "opencode",
+    "locally-uncensored",
+    "gemini_cli",
+    "cursor",
+    "generic",
+}
 
 
 def _default_client(client: str | None) -> str:
     val = (client or os.environ.get("ACW_CLIENT") or "").strip().lower()
+    if val == "claude_code":
+        val = "claude-code"
     return val if val in _KNOWN_CLIENTS else "generic"
+
+
+def _load_client_catalog(client: str) -> dict[str, Any]:
+    if client == "codex":
+        return load_codex_catalog(Path.home() / ".codex/config.toml")
+    if client == "opencode":
+        return load_opencode_catalog()
+    if client == "claude-code":
+        return load_claude_code_catalog()
+    return load_antigravity_catalog()
 
 
 def _registry_skill_id(match):
@@ -237,8 +276,7 @@ def _search_activity(query, context, requested, excluded, limit, client, fusion,
     else:
         ensure_fresh_inventory(VAULT)
         with closing(open_inventory(VAULT)) as reg:
-            catalog = (load_codex_catalog(Path.home() / ".codex/config.toml")
-                       if client == "codex" else load_antigravity_catalog())
+            catalog = _load_client_catalog(client)
             payload = {"task": query, "requested": requested, "excluded": excluded,
                        "discover_additional": True, "context": context}
             # Share the route's verified bindings with recall. Registry labels alone
@@ -248,7 +286,8 @@ def _search_activity(query, context, requested, excluded, limit, client, fusion,
                 if index is not None:
                     index.ensure()
                 raw = route_structured(reg, VAULT / "wiki/entities/capabilities", payload,
-                                       limit=limit, client_catalog=catalog, dedup=False, wiki_index=index)
+                                       limit=limit, client_catalog=catalog, dedup=False, wiki_index=index,
+                                       vault=VAULT, client=client)
                 blocked = _memory_exclusions(reg, list(dict.fromkeys([*excluded, *raw.get("excluded", [])])), index)
                 hints = recall_memory_skills(VAULT, query, limit=1 if scope == "task" else 2, context=context)
                 memory_items = _allowed_memory(_resolve_memory(reg, hints, index), blocked)
@@ -264,12 +303,7 @@ def _search_activity(query, context, requested, excluded, limit, client, fusion,
 @mcp.tool(
     title="Skill Discovery",
     meta=SEARCH_UI_META,
-    annotations={
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
+    annotations=_READ_ONLY_ANNOTATIONS,
 )
 def search_skills(
     query: Annotated[str, Field(description="Concise English technical task keywords.")] = "",
@@ -380,11 +414,7 @@ def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] |
     match = None
     canonical_id = ""
     try:
-        catalog = (
-            load_codex_catalog(Path.home() / ".codex/config.toml")
-            if client == "codex"
-            else load_antigravity_catalog()
-        )
+        catalog = _load_client_catalog(client)
         if (VAULT / "config.toml").is_file():
             with closing(WikiIndex(VAULT, reg, catalog)) as index:
                 index.ensure()
@@ -464,12 +494,7 @@ def _read_bounded_text(path: Path, *, fingerprint=False) -> tuple[str, int, bool
 @mcp.tool(
     title="Read Skill",
     meta={"ui": {"resourceUri": APP_URI}},
-    annotations={
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
+    annotations=_READ_ONLY_ANNOTATIONS,
 )
 def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
     """Safely load a SKILL.md by canonical_id or skill name (no arbitrary filesystem paths allowed)."""
@@ -553,12 +578,7 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
 
 @mcp.tool(
     title="Read Skill Resource",
-    annotations={
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": False,
-        "openWorldHint": False,
-    },
+    annotations=_READ_ONLY_ANNOTATIONS,
 )
 def read_skill_resource(identifier: str, relative_path: str, client: str | None = None) -> CallToolResult:
     """Read an accessory file (scripts/, references/, assets/); may refresh the local skill index."""
@@ -581,14 +601,16 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
 
 @mcp.tool(
     title="Record Skill Feedback",
-    annotations={
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
+    annotations=_FEEDBACK_ANNOTATIONS,
 )
-def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknown", query: str = "", content_sha256: str | None = None) -> dict[str, Any]:
+def record_skill_feedback(
+    skill: str,
+    outcome: str = "used",
+    tier: str = "unknown",
+    query: str = "",
+    content_sha256: str | None = None,
+    client: str | None = None,
+) -> dict[str, Any]:
     """Record a single revision-bound outcome in the original usage ledger."""
     if not _telemetry_enabled():
         return {"skipped": True, "reason": "telemetry_disabled"}
@@ -596,16 +618,22 @@ def record_skill_feedback(skill: str, outcome: str = "used", tier: str = "unknow
         raise ValueError(f"Unsupported usage outcome: {outcome!r}")
     from capwiki.core.engine import CapWikiEngine
 
+    eff_client = _default_client(client) if client is not None else None
     paths = InstancePaths.resolve(VAULT)
     if not paths.config_file.is_file():
-        return record_usage_event(VAULT, skill, "selected", tier=tier, outcome=outcome, task=query)
+        return record_usage_event(
+            VAULT, skill, "selected", tier=tier, outcome=outcome, task=query, client=eff_client
+        )
     entry = CapWikiEngine(paths).record_event(
         skill, event="outcome_negative" if outcome == "ignored" else "outcome_positive",
         query=query, content_sha256=content_sha256, tier=tier, outcome=outcome,
     )
     if entry.get("skipped"):
         return entry
-    return lifecycle_usage_record(entry, tier=tier, outcome=outcome)
+    record = lifecycle_usage_record(entry, tier=tier, outcome=outcome)
+    if eff_client is not None:
+        record["client"] = eff_client
+    return record
 
 
 def main() -> None:

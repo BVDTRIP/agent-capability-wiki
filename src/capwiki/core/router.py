@@ -4,7 +4,13 @@ from pathlib import Path
 
 from capwiki.config.paths import InstancePaths
 from capwiki.core.client_adapters import inspect_file, read_instructions
-from capwiki.core.client_inventory import codex_skill_enablement, load_antigravity_catalog, load_codex_catalog
+from capwiki.core.client_inventory import (
+    codex_skill_enablement,
+    load_antigravity_catalog,
+    load_claude_code_catalog,
+    load_codex_catalog,
+    load_opencode_catalog,
+)
 from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.registry import Registry
 from capwiki.core.retrieval import route, route_structured
@@ -35,6 +41,23 @@ def attach_client_evidence(result, client, catalog, *, read_requested=False):
 
 
 
+def _normalize_client(client: str | None) -> str:
+    return str(client or "codex").strip().lower().replace("_", "-")
+
+
+def _load_catalog_for_client(client: str | None):
+    norm = _normalize_client(client)
+    if norm == "codex":
+        return load_codex_catalog(CODEX_CONFIG)
+    if norm == "antigravity":
+        return load_antigravity_catalog()
+    if norm == "opencode":
+        return load_opencode_catalog()
+    if norm == "claude-code":
+        return load_claude_code_catalog()
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Agent Capability Wiki Engine Router")
     parser.add_argument("query", nargs="?", default=None)
@@ -62,7 +85,8 @@ def main():
     elif args.query is None:
         parser.error("provide a query or --request-json / --request-file")
 
-    client = (payload.get("client") if isinstance(payload, dict) and payload.get("client") else args.client)
+    raw_client = (payload.get("client") if isinstance(payload, dict) and payload.get("client") else args.client)
+    client = _normalize_client(raw_client)
     inventory = VAULT / "output/inventory.sqlite"
     if not args.no_auto_refresh:
         ensure_fresh_inventory(VAULT)
@@ -71,12 +95,7 @@ def main():
     registry = open_inventory(VAULT)
     try:
         wiki = None if args.inventory_only else VAULT / "wiki/entities/capabilities"
-        if client == "codex":
-            catalog = load_codex_catalog(CODEX_CONFIG)
-        elif client == "antigravity":
-            catalog = load_antigravity_catalog()
-        else:
-            catalog = None
+        catalog = _load_catalog_for_client(client)
         if payload is not None:
             result = route_structured(
                 registry, wiki, payload,
@@ -84,6 +103,7 @@ def main():
                 native_vault=VAULT if args.native_wiki else None,
                 client_catalog=catalog,
                 dedup=not args.no_dedup, context=args.context,
+                vault=VAULT, client=client,
             )
         else:
             result = route(
@@ -93,6 +113,7 @@ def main():
                 excluded_names=args.exclude,
                 discover_additional=not args.no_discover,
                 dedup=not args.no_dedup, context=args.context,
+                vault=VAULT, client=client,
             )
         attach_client_evidence(result, client, catalog, read_requested=args.read_requested)
         print(json.dumps(result, ensure_ascii=True, indent=2))

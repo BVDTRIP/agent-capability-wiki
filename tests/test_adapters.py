@@ -15,7 +15,9 @@ class ActivationTests(unittest.TestCase):
             record = {"path": str(path), "digest": hashlib.sha256(content).hexdigest()}
             self.assertEqual(inspect_file(record, "codex")["status"], "FILE_READABLE")
             self.assertEqual(inspect_file(record, "antigravity")["status"], "FILE_READABLE")
-            self.assertEqual(inspect_file(record, "opencode")["status"], "UNKNOWN")
+            self.assertEqual(inspect_file(record, "opencode")["status"], "FILE_READABLE")
+            self.assertEqual(inspect_file(record, "claude-code")["status"], "FILE_READABLE")
+            self.assertEqual(inspect_file(record, "unknown-client")["status"], "UNKNOWN")
             result = read_instructions(record, "codex")
             self.assertEqual(result["status"], "INSTRUCTIONS_READ")
             self.assertEqual(result["instructions"], content.decode())

@@ -20,10 +20,27 @@ ROOTS = [
     ("antigravity_active", home / ".gemini/antigravity/skills"),
     ("antigravity_builtin", home / ".gemini/antigravity/builtin/skills"),
     ("opencode_warm", home / ".config/opencode/skills"),
+    ("claude_code_warm", home / ".claude/skills"),
     ("cold", home / ".agents/cold-skills"),
     ("cold_mirror", home / ".agents/antigravity-catalog/_cold"),
     ("plugin_cache", home / ".codex/plugins/cache"),
 ]
+
+OTHER_RUNTIME_ROOTS = [
+    ("codex_warm", home / ".codex/skills"),
+    ("opencode_warm", home / ".config/opencode/skills"),
+    ("claude_code_warm", home / ".claude/skills"),
+    ("plugin_cache", home / ".codex/plugins/cache"),
+]
+
+_OTHER_RUNTIME_CLIENTS = frozenset({"codex", "opencode", "claude-code", "locally-uncensored"})
+
+
+def should_include_other_runtimes(client: str | None) -> bool:
+    if not client:
+        return False
+    norm = str(client).strip().lower().replace("_", "-")
+    return norm in _OTHER_RUNTIME_CLIENTS
 
 CATALOGS = [
     ("cold_index", home / ".agents/cold-skills/INDEX.md"),
@@ -88,6 +105,8 @@ def _source_label(source):
         "antigravity_2": "antigravity_builtin",
         "codex_skills": "codex_warm",
         "opencode_0": "opencode_warm",
+        "claude_code_0": "claude_code_warm",
+        "claude_code_skills": "claude_code_warm",
     }.get(source.name, source.name)
 
 

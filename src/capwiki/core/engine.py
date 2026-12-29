@@ -332,7 +332,12 @@ class CapWikiEngine:
     def route_discovery(self, query: str, *, client="generic", requested=None, excluded=None,
                         fusion="rrf", limit=3, context="", dedup=True):
         """Use the original structured router, with revision-bound ranking as an extension."""
-        from capwiki.core.client_inventory import load_antigravity_catalog, load_codex_catalog
+        from capwiki.core.client_inventory import (
+            load_antigravity_catalog,
+            load_claude_code_catalog,
+            load_codex_catalog,
+            load_opencode_catalog,
+        )
         from capwiki.core.inventory import open_inventory
         from capwiki.core.retrieval import VerifiedRanking, excluded_requests, route
         from capwiki.core.wiki_index import WikiIndex
@@ -347,8 +352,17 @@ class CapWikiEngine:
             if self.paths.retrieval_db.is_file():
                 result["diagnostics"].append({"status": "CANONICAL_INVENTORY_UNAVAILABLE", "reason": "sync_or_migration_required"})
             return result
-        catalog = (load_codex_catalog(Path.home() / ".codex/config.toml") if client == "codex"
-                   else load_antigravity_catalog() if client == "antigravity" else None)
+        norm_client = str(client or "generic").strip().lower().replace("_", "-")
+        if norm_client == "codex":
+            catalog = load_codex_catalog(Path.home() / ".codex/config.toml")
+        elif norm_client == "antigravity":
+            catalog = load_antigravity_catalog()
+        elif norm_client == "opencode":
+            catalog = load_opencode_catalog()
+        elif norm_client == "claude-code":
+            catalog = load_claude_code_catalog()
+        else:
+            catalog = None
         vectors = None
         vector_failure = None
         try:
@@ -363,7 +377,8 @@ class CapWikiEngine:
                 index.ensure()
                 raw = route(reg, self.paths.capabilities_dir, query, explicit_names=requested,
                             limit=limit, excluded_names=excluded, client_catalog=catalog,
-                            wiki_index=index, rank_candidates=ranker, context=context, dedup=dedup)
+                            wiki_index=index, rank_candidates=ranker, context=context, dedup=dedup,
+                            vault=self.paths.root, client=norm_client)
             return {**raw, "retrieval_mode": ranker.mode, "semantic_status": vector_failure or ranker.semantic_status,
                     "provider": self.provider.name}
         finally:

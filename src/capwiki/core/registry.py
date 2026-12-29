@@ -227,6 +227,8 @@ class Registry:
                             continue
                         if entry.name in {".git", "node_modules", ".venv", "__pycache__"}:
                             continue
+                        if "plugin" in source and (entry.name.startswith(".") or entry.name.casefold() == "packaging"):
+                            continue
                         is_link = entry.is_symlink() or _is_junction(epath)
                         if is_link:
                             if policy is not None and policy.status(epath) != "available":
@@ -281,7 +283,8 @@ class Registry:
                         continue
                     try:
                         before = path.stat()
-                        content = path.read_bytes()
+                        with path.open("rb") as fh:
+                            content = fh.read(1_048_576)
                         after = path.stat()
                         if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
                             raise OSError("source changed during scan")

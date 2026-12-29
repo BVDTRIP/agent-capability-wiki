@@ -164,7 +164,7 @@ def safe_read_resource(
     except OSError as exc:
         return SafeReadResult(ok=False, error=f"Failed to read resource {relative_path!r}: {exc}")
 
-    if b"\x00" in raw_bytes[:8192]:
+    if b"\x00" in raw_bytes:
         return SafeReadResult(
             ok=False,
             error=f"Binary resource blocked: {relative_path}",

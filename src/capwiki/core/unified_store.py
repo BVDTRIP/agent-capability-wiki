@@ -167,6 +167,14 @@ def _safe_unlink(path: Path) -> None:
         pass
 
 
+def _is_sqlite_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
 def _backup_replace_sqlite(src: Path, dst: Path) -> None:
     """Fallback online backup when Windows file locks prevent os.replace()."""
     src_conn = _open_ro_source(src, immutable=True)
@@ -174,7 +182,10 @@ def _backup_replace_sqlite(src: Path, dst: Path) -> None:
     try:
         dst_conn = _open_rw_connection(dst)
         src_conn.backup(dst_conn)
-        dst_conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        try:
+            dst_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            dst_conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
     finally:
         if dst_conn is not None:
             try:
@@ -190,10 +201,17 @@ def _backup_replace_sqlite(src: Path, dst: Path) -> None:
 
 
 def _atomic_replace_windows_safe(src: Path, dst: Path, *, retries: int = 4, base_delay: float = 0.02) -> None:
+    wal_path = Path(f"{dst}-wal")
+    shm_path = Path(f"{dst}-shm")
+    if dst.is_file() and (wal_path.exists() or shm_path.exists()) and _is_sqlite_file(dst) and _is_sqlite_file(src):
+        _backup_replace_sqlite(src, dst)
+        return
     last_err: OSError | None = None
     for attempt in range(retries):
         try:
             os.replace(src, dst)
+            _safe_unlink(wal_path)
+            _safe_unlink(shm_path)
             return
         except PermissionError as exc:
             last_err = exc

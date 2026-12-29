@@ -783,7 +783,7 @@ def score_candidate(task_ctx: TaskContext, item: dict[str, Any]) -> tuple[float,
     slug_low = name.casefold()
     slug_parts = [p for p in slug_low.split("-") if len(p) >= 2]
     exact_slug_boost = 0.0
-    if len(slug_low) >= 4 and slug_low in raw_q_low:
+    if len(slug_low) >= 4 and re.search(rf"(?<![^\W_]){re.escape(slug_low)}(?![^\W_])", raw_q_low):
         exact_slug_boost = 10.0
     elif len(slug_parts) >= 2:
         expanded_stems = _stem_set(task_ctx.expanded_terms)

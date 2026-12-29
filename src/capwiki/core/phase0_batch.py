@@ -781,7 +781,8 @@ def prune_removed_cards(
     vault = Path(vault_root)
     entities_dir = vault / "wiki" / "entities"
     if archive_dir is None:
-        archive_dir = vault / "backups" / "reconcile-removed"
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
+        archive_dir = vault / "backups" / "reconcile-removed" / stamp
     else:
         archive_dir = Path(archive_dir)
 
@@ -794,8 +795,15 @@ def prune_removed_cards(
         rel = md_file.relative_to(entities_dir)
         dest = archive_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(md_file, dest)
-        md_file.unlink()
+        if dest.exists():
+            counter = 1
+            while True:
+                cand = dest.with_name(f"{dest.stem}.{counter}{dest.suffix}")
+                if not cand.exists():
+                    dest = cand
+                    break
+                counter += 1
+        shutil.move(str(md_file), str(dest))
         archived_paths.append(str(dest))
 
     return {

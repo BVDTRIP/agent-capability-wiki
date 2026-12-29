@@ -3,19 +3,53 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
+_SUBROUTER_CACHE: dict[str, tuple[tuple[str, int, int], dict]] = {}
+_SUBROUTER_CACHE_LOCK = threading.Lock()
+
 
 def _words(value: str) -> set[str]:
     return {word.casefold() for word in _TOKEN.findall(value or "") if len(word) > 1}
 
+
 def _read(path: Path) -> dict:
+    p = Path(path)
     try:
-        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        st = p.stat()
+    except OSError:
+        return {}
+    path_str = str(p.resolve())
+    cache_key = (path_str, st.st_mtime_ns, st.st_size)
+    with _SUBROUTER_CACHE_LOCK:
+        cached = _SUBROUTER_CACHE.get(path_str)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+    try:
+        value = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return {}
-    return value if isinstance(value, dict) and value.get("version") == 1 else {}
+    parsed = value if isinstance(value, dict) and value.get("version") == 1 else {}
+    if parsed:
+        subrouters = parsed.get("subrouters")
+        if isinstance(subrouters, list):
+            for row in subrouters:
+                if not isinstance(row, dict):
+                    continue
+                children = row.get("children")
+                if not isinstance(children, list):
+                    continue
+                for child in children:
+                    if isinstance(child, dict):
+                        purpose = child.get("purpose") if isinstance(child.get("purpose"), str) else ""
+                        triggers = child.get("triggers") if isinstance(child.get("triggers"), list) else []
+                        trig_txt = " ".join(t for t in triggers if isinstance(t, str))
+                        child["_scope_words"] = frozenset(_words(f"{purpose} {trig_txt}"))
+    with _SUBROUTER_CACHE_LOCK:
+        _SUBROUTER_CACHE[path_str] = (cache_key, parsed)
+    return parsed
 
 def load_subrouters(path: Path, verified: dict[str, dict]) -> list[dict]:
     """Load only declared links whose parent and children exist in current inventory."""

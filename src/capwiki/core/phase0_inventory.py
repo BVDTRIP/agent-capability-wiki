@@ -9,20 +9,8 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from capwiki.core.registry import SOURCE_PRIORITY, configure_sqlite_connection
 from capwiki.core.source_policy_superpowers import excluded_identifier, excluded_path, excluded_record
-
-SOURCE_PRIORITY = {
-    "antigravity_active": 10,
-    "antigravity_warm": 20,
-    "shared_warm": 30,
-    "opencode_warm": 40,
-    "codex_warm": 50,
-    "plugin_cache": 60,
-    "cold": 70,
-    "cold_index": 80,
-    "awesome_index": 85,
-    "cold_mirror": 90,
-}
 
 NON_ELABORABLE_DIAGNOSTIC_CAUSES = {
     "OUTSIDE_BOUNDARY",
@@ -111,7 +99,7 @@ def build_canonical_inventory(vault: Path) -> dict:
     yaml_missing_recovered = 0
 
     if inv_db_path.is_file():
-        db = sqlite3.connect(inv_db_path)
+        db = configure_sqlite_connection(sqlite3.connect(inv_db_path, timeout=30.0))
         db.row_factory = sqlite3.Row
         try:
             skill_rows = [dict(r) for r in db.execute("SELECT * FROM skills") if not excluded_record(dict(r))]
@@ -418,13 +406,13 @@ def build_canonical_inventory(vault: Path) -> dict:
     }
 
 
-def init_queue_db(db_path: Path, inventory: dict) -> dict:
+def init_queue_db(db_path: Path, inventory: dict, *, mark_removed: bool = False) -> dict:
     """Initialize or idempotently update output/phase0-queue.sqlite from canonical inventory."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat()
 
-    db = sqlite3.connect(db_path)
+    db = configure_sqlite_connection(sqlite3.connect(db_path, timeout=30.0))
     db.row_factory = sqlite3.Row
     try:
         with db:
@@ -453,8 +441,12 @@ def init_queue_db(db_path: Path, inventory: dict) -> dict:
 
             inserted = 0
             updated = 0
+            revived = 0
+            removed = 0
+            active_cids: set[str] = set()
             for item in inventory.get("items", []):
                 cid = item["canonical_id"]
+                active_cids.add(cid)
                 prev = existing.get(cid)
                 if prev is None:
                     db.execute(
@@ -467,6 +459,17 @@ def init_queue_db(db_path: Path, inventory: dict) -> dict:
                         (cid, item["kind"], item["namespace"], item["source_path"], item["digest"], now),
                     )
                     inserted += 1
+                elif prev["status"] == "REMOVED":
+                    new_status = "PENDING_UPDATE" if prev["digest"] != item["digest"] else "PENDING"
+                    db.execute(
+                        """
+                        UPDATE queue_items
+                        SET kind=?, namespace=?, source_path=?, digest=?, status=?, reason='', updated_at=?
+                        WHERE canonical_id=?
+                        """,
+                        (item["kind"], item["namespace"], item["source_path"], item["digest"], new_status, now, cid),
+                    )
+                    revived += 1
                 elif prev["digest"] != item["digest"]:
                     new_status = "PENDING_UPDATE" if prev["status"] == "DONE" else "PENDING"
                     db.execute(
@@ -478,6 +481,19 @@ def init_queue_db(db_path: Path, inventory: dict) -> dict:
                         (item["kind"], item["namespace"], item["source_path"], item["digest"], new_status, now, cid),
                     )
                     updated += 1
+
+            if mark_removed:
+                absent_cids = [
+                    cid
+                    for cid, row in existing.items()
+                    if cid not in active_cids and row["status"] != "REMOVED"
+                ]
+                if absent_cids:
+                    db.executemany(
+                        "UPDATE queue_items SET status='REMOVED', batch_id='', reason='resource_removed', updated_at=? WHERE canonical_id=?",
+                        ((now, cid) for cid in absent_cids),
+                    )
+                    removed = len(absent_cids)
 
         total = db.execute("SELECT COUNT(*) FROM queue_items").fetchone()[0]
         pending = db.execute(
@@ -496,6 +512,8 @@ def init_queue_db(db_path: Path, inventory: dict) -> dict:
         "pending": pending,
         "inserted": inserted,
         "updated": updated,
+        "revived": revived,
+        "removed": removed,
         "by_kind": by_kind,
     }
 

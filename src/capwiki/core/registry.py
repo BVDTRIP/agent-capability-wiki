@@ -79,10 +79,40 @@ def _is_within_authorized(target, authorized_bases):
     return False
 
 
+SOURCE_PRIORITY = {
+    "antigravity_active": 10,
+    "antigravity_plugins": 15,
+    "antigravity_builtin_plugins": 17,
+    "antigravity_builtin": 18,
+    "antigravity_warm": 20,
+    "shared_warm": 30,
+    "opencode_warm": 40,
+    "codex_warm": 50,
+    "plugin_cache": 60,
+    "cold": 70,
+    "cold_index": 80,
+    "awesome_index": 85,
+    "cold_mirror": 90,
+}
+
+
+def configure_sqlite_connection(conn, *, busy_timeout_ms=30000):
+    conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.OperationalError:
+        pass
+    return conn
+
+
 class Registry:
     def __init__(self, path=":memory:", *, policy=None):
         self.policy = policy
-        self.db = sqlite3.connect(path, timeout=30)
+        self.db = configure_sqlite_connection(sqlite3.connect(path, timeout=30.0))
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS skills(

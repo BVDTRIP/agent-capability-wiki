@@ -419,8 +419,12 @@ def _resolve_skill_entry(identifier: str, client: str) -> tuple[dict[str, Any] |
     return match, canonical_id, None
 
 
+from capwiki.core.resource_safety import check_resource_path_policy, safe_read_resource
+
+
 def _list_skill_resources(skill_dir: Path) -> list[str]:
     resources: list[str] = []
+    base = skill_dir.resolve()
     for sub in ("scripts", "references", "assets"):
         d = skill_dir / sub
         if not d.is_dir():
@@ -429,8 +433,10 @@ def _list_skill_resources(skill_dir: Path) -> list[str]:
             if f.is_file():
                 try:
                     resolved = f.resolve()
-                    if resolved.is_relative_to(skill_dir.resolve()):
-                        resources.append(f.relative_to(skill_dir).as_posix())
+                    if resolved.is_relative_to(base):
+                        rel_parts = resolved.relative_to(base).parts
+                        if check_resource_path_policy(rel_parts) is None:
+                            resources.append(f.relative_to(skill_dir).as_posix())
                 except OSError:
                     continue
     return resources
@@ -556,34 +562,20 @@ def read_skill(identifier: str, client: str | None = None) -> CallToolResult:
 )
 def read_skill_resource(identifier: str, relative_path: str, client: str | None = None) -> CallToolResult:
     """Read an accessory file (scripts/, references/, assets/); may refresh the local skill index."""
-    rel = (relative_path or "").strip().replace("\\", "/")
-    if not rel or rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
-        return CallToolResult(
-            isError=True,
-            content=[TextContent(type="text", text=f"Invalid relative_path (blocked): {relative_path!r}")],
-        )
-
     match, canonical_id, err = _resolve_skill_entry(identifier, _default_client(client))
     if err or match is None:
         return CallToolResult(isError=True, content=[TextContent(type="text", text=err or "Skill not found")])
 
     skill_dir = Path(match["path"]).parent.resolve()
-    target = (skill_dir / rel).resolve()
-    if not target.is_relative_to(skill_dir) or not target.is_file():
+    res = safe_read_resource(skill_dir, relative_path, max_bytes=MAX_SKILL_BYTES)
+    if not res.ok:
         return CallToolResult(
             isError=True,
-            content=[TextContent(type="text", text=f"Resource not found or outside skill directory: {relative_path}")],
-        )
-
-    text, _, is_binary, _ = _read_bounded_text(target)
-    if is_binary:
-        return CallToolResult(
-            isError=True,
-            content=[TextContent(type="text", text=f"Binary resource blocked: {relative_path}")],
+            content=[TextContent(type="text", text=res.error)],
         )
 
     return CallToolResult(
-        content=[TextContent(type="text", text=f"# {canonical_id} :: {rel}\n\n{text}")],
+        content=[TextContent(type="text", text=f"# {canonical_id} :: {res.normalized_path}\n\n{res.text}")],
     )
 
 

@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+import threading
 from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
@@ -17,7 +18,8 @@ from capwiki.core.source_policy_superpowers import excluded_record
 from capwiki.core.phase0_binding import CanonicalInventory, current_revision
 from capwiki.core.phase0_inventory import CLIENT_TABLES, _norm_key, client_revision
 from capwiki.core.phase0_schema import _parse_frontmatter
-from capwiki.core.registry import _is_within_authorized, normalized
+from capwiki.core.registry import _is_within_authorized, configure_sqlite_connection, normalized
+from capwiki.core.unified_store import UnifiedStore
 
 AREAS = {
     "entities": None,
@@ -35,6 +37,20 @@ SEARCH_DDL = (
     "name, aliases, summary, when_to_use, domains, capabilities, body, carbon, graph, "
     "tokenize = 'porter unicode61 remove_diacritics 2')"
 )
+
+GRAPH_BOOST_EDGE_WEIGHTS: dict[str, float] = {
+    "requires": 1.0,
+    "workflow_next": 1.0,
+    "belongs_to_plugin": 0.85,
+    "subrouter_child": 0.85,
+    "complementary": 0.75,
+    "requires_mcp_tool": 0.75,
+    "graph_neighbor": 0.45,
+}
+GRAPH_BOOST_MAX_RATIO = 0.15
+GRAPH_BOOST_BASE_RATIO = 0.05
+GRAPH_BOOST_RANK_DECAY: tuple[float, ...] = (1.0, 0.4, 0.2)
+GRAPH_BOOST_ANCHOR_COUNT = len(GRAPH_BOOST_RANK_DECAY)
 
 
 def _sanitize_fts_terms(words):
@@ -84,7 +100,11 @@ class WikiIndex:
         else:
             bases = getattr(registry, "_authorized_bases", None)
             self.bases = bases if bases is not None else [base.resolve() for _, base in ROOTS]
-        self.db = sqlite3.connect(self.output / "phase0-retrieval.sqlite", timeout=30)
+        self._graph_store_lock = threading.Lock()
+        self._graph_stores: dict[int, tuple[tuple, UnifiedStore]] = {}
+        self.db = configure_sqlite_connection(
+            sqlite3.connect(self.output / "phase0-retrieval.sqlite", timeout=30.0)
+        )
         self.db.row_factory = sqlite3.Row
         self.db.executescript(f"""
             CREATE TABLE IF NOT EXISTS pages (
@@ -118,7 +138,64 @@ class WikiIndex:
                 self.db.execute("DELETE FROM state")
                 self.db.execute(SEARCH_DDL)
 
+    @staticmethod
+    def _capwiki_db_stamp(db_path: Path):
+        try:
+            st = db_path.stat()
+        except OSError:
+            return None
+        wal_path = Path(f"{db_path}-wal")
+        try:
+            wst = wal_path.stat()
+            wal_stamp = (wst.st_size, wst.st_mtime_ns)
+        except OSError:
+            wal_stamp = None
+        return (st.st_size, st.st_mtime_ns, wal_stamp)
+
+    def _evict_unified_store(self, tid: int | None = None) -> None:
+        with self._graph_store_lock:
+            if tid is None:
+                entries = list(self._graph_stores.values())
+                self._graph_stores.clear()
+            else:
+                entry = self._graph_stores.pop(tid, None)
+                entries = [entry] if entry is not None else []
+        for _, store in entries:
+            try:
+                store.close()
+            except Exception:
+                pass
+
+    def _get_unified_store(self) -> UnifiedStore | None:
+        """Lazily open a stamp-validated thread-local UnifiedStore on `<vault>/output/capwiki.sqlite`."""
+        db_path = self.output / "capwiki.sqlite"
+        tid = threading.get_ident()
+        db_stamp = self._capwiki_db_stamp(db_path)
+        if db_stamp is None:
+            self._evict_unified_store(tid)
+            return None
+        stale_store: UnifiedStore | None = None
+        with self._graph_store_lock:
+            cached = self._graph_stores.get(tid)
+            if cached is not None:
+                if cached[0] == db_stamp:
+                    return cached[1]
+                stale_store = cached[1]
+                self._graph_stores.pop(tid, None)
+        if stale_store is not None:
+            try:
+                stale_store.close()
+            except Exception:
+                pass
+        store = UnifiedStore(db_path, read_only=True)
+        if not store.exists():
+            return None
+        with self._graph_store_lock:
+            self._graph_stores[tid] = (db_stamp, store)
+        return store
+
     def close(self):
+        self._evict_unified_store()
         self.db.close()
 
     def _generation(self):
@@ -137,6 +214,7 @@ class WikiIndex:
             self.refresh()
 
     def refresh(self):
+        self._evict_unified_store()
         generation = self._generation()
         if json.loads(generation)[0] != self.inventory_stamp:
             raise RuntimeError("Canonical inventory changed before indexing")
@@ -577,6 +655,27 @@ class WikiIndex:
                     break
         if carbon:
             results = rerank_candidates(task_ctx, results)
+            # Calibrated abstention guard: when the query has no technical domain/anchor/action signal,
+            # abstain unless the top candidate has a direct name/alias match or strong rerank utility.
+            if results and not task_ctx.has_technical_signal and len(task_ctx.core_terms) >= 2:
+                raw_query = query or " ".join(words or [])
+                top_item = results[0]
+                top_utility = float(top_item.get("rerank_utility", -top_item["score"]))
+                q_norm = normalized(raw_query)
+                q_tokens = {t for t in task_ctx.core_terms if len(t) >= 3 and not t.isdigit()}
+                top_name_norm = normalized(top_item.get("name") or "")
+                top_profile = top_item.get("semantic_profile") or {}
+                top_alias_norms = {normalized(a) for a in (top_profile.get("aliases") or []) if isinstance(a, str)}
+                top_identity_tokens = set(re.findall(r"[a-z0-9]+", (top_item.get("name") or "").casefold()))
+                for a in (top_profile.get("aliases") or []):
+                    if isinstance(a, str):
+                        top_identity_tokens.update(re.findall(r"[a-z0-9]+", a.casefold()))
+                has_identity_match = (
+                    (bool(q_norm) and (q_norm == top_name_norm or q_norm in top_alias_norms))
+                    or bool(q_tokens & top_identity_tokens)
+                )
+                if not has_identity_match and top_utility < 16.0:
+                    return []
         # Capture contextual evidence before optional fusion changes score units or adds candidates.
         evidence = self._client_preference_evidence(results) if carbon and caller_client == "codex" else {}
         if rank_candidates is not None:
@@ -593,6 +692,16 @@ class WikiIndex:
                         bool(item.get("is_active_in_prompt", False)),
                         item["canonical_id"],
                     )
+                )
+            if graph and results:
+                results = self._apply_1hop_graph_boost(
+                    results,
+                    limit=limit,
+                    excluded=excluded,
+                    dedup=False,
+                    caller_client=caller_client,
+                    carbon=carbon,
+                    candidate_allowed=candidate_allowed,
                 )
             if evidence:
                 self._prefer_codex_skills(results, evidence)
@@ -631,9 +740,209 @@ class WikiIndex:
             )
         )
         winners = [winner for _, winner in deduped]
+        if graph and winners:
+            winners = self._apply_1hop_graph_boost(
+                winners,
+                limit=limit,
+                excluded=excluded,
+                dedup=True,
+                caller_client=caller_client,
+                carbon=carbon,
+                candidate_allowed=candidate_allowed,
+            )
         if evidence:
             self._prefer_codex_skills(winners, evidence)
         return winners[:limit]
+
+    def _apply_1hop_graph_boost(
+        self,
+        ranked,
+        *,
+        limit,
+        excluded,
+        dedup,
+        caller_client,
+        carbon,
+        candidate_allowed=None,
+    ):
+        """Apply deterministic 1-hop typed graph boost from `output/capwiki.sqlite`.
+
+        Invariants:
+        - Strictly capped at `<= 0.15 * anchor_score` per boosted candidate.
+        - Never displaces the #1 anchor hit (`ranked[0]`).
+        - Gracefully no-ops when `output/capwiki.sqlite` is absent or unreadable.
+        """
+        if not ranked:
+            return ranked
+        try:
+            store = self._get_unified_store()
+            if store is None:
+                return ranked
+
+            edge_type_keys = tuple(GRAPH_BOOST_EDGE_WEIGHTS.keys())
+            anchor_neighbors: list[tuple[int, dict, float, list[dict]]] = []
+            for anchor_idx, anchor in enumerate(ranked[:GRAPH_BOOST_ANCHOR_COUNT]):
+                anchor_score = max(0.0, -float(anchor["score"]))
+                if anchor_score <= 0.0:
+                    continue
+                seed_ids = [anchor["canonical_id"]]
+                orig_cid = anchor.get("_orig_canonical_id")
+                if orig_cid and orig_cid not in seed_ids:
+                    seed_ids.append(orig_cid)
+                for dup_cid in anchor.get("duplicate_namespaces") or ():
+                    if dup_cid and dup_cid not in seed_ids:
+                        seed_ids.append(dup_cid)
+                nbs = store.get_1hop_neighbors(
+                    seed_ids,
+                    edge_types=edge_type_keys,
+                    verified_only=True,
+                    limit=20,
+                )
+                if nbs:
+                    anchor_neighbors.append((anchor_idx, anchor, anchor_score, nbs))
+        except (FileNotFoundError, sqlite3.Error, OSError):
+            return ranked
+        finally:
+            self._evict_unified_store(threading.get_ident())
+
+        if not anchor_neighbors:
+            return ranked
+
+        items = [dict(it) for it in ranked]
+        top_anchor = items[0]
+        top_anchor_score = float(top_anchor["score"])
+        top_anchor_name_norm = normalized(top_anchor["name"])
+        cutoff_score = (
+            float(items[limit - 1]["score"])
+            if limit > 0 and len(items) >= limit
+            else None
+        )
+
+        by_cid: dict[str, int] = {}
+        by_norm_name: dict[str, int] = {}
+        for idx, it in enumerate(items):
+            by_cid[it["canonical_id"]] = idx
+            orig_cid = it.get("_orig_canonical_id")
+            if orig_cid:
+                by_cid.setdefault(orig_cid, idx)
+            for dup_cid in it.get("duplicate_namespaces") or ():
+                if dup_cid:
+                    by_cid.setdefault(dup_cid, idx)
+            by_norm_name.setdefault(normalized(it["name"]), idx)
+
+        any_changed = False
+        for anchor_idx, anchor_item, anchor_score, nbs in anchor_neighbors:
+            rank_decay = GRAPH_BOOST_RANK_DECAY[anchor_idx]
+            max_cap = GRAPH_BOOST_MAX_RATIO * anchor_score
+            for nb in nbs:
+                edge_type = str(nb.get("edge_type") or "")
+                type_weight = GRAPH_BOOST_EDGE_WEIGHTS.get(edge_type, 0.0)
+                if type_weight <= 0.0:
+                    continue
+                edge_weight = min(1.0, max(0.0, float(nb.get("weight", 1.0))))
+                raw_boost = GRAPH_BOOST_BASE_RATIO * rank_decay * type_weight * edge_weight * anchor_score
+                boost = min(round(raw_boost, 4), max_cap)
+                if boost <= 0.0:
+                    continue
+
+                nb_cid = str(nb.get("canonical_id") or "")
+                nb_name_norm = normalized(str(nb.get("name") or ""))
+                cand_idx = by_cid.get(nb_cid)
+                if cand_idx is None and dedup and nb_name_norm:
+                    cand_idx = by_norm_name.get(nb_name_norm)
+
+                if cand_idx is not None:
+                    # Anti-hijack: never boost rank 0 anchor
+                    if cand_idx == 0:
+                        continue
+                    cand = items[cand_idx]
+                    orig_score = float(cand.get("_pre_graph_score", cand["score"]))
+                    new_score = round(orig_score - boost, 4)
+                    # Anti-hijack: boosted candidate must never beat rank 0 anchor
+                    if new_score <= top_anchor_score:
+                        if top_anchor_score < orig_score:
+                            clamped_score = round(top_anchor_score + 1e-4, 4)
+                            if clamped_score >= orig_score:
+                                continue
+                            boost = min(round(orig_score - clamped_score, 4), max_cap)
+                            if boost <= 0.0:
+                                continue
+                            new_score = round(orig_score - boost, 4)
+                        else:
+                            continue
+                    prev_boost = float(cand.get("graph_boost", 0.0))
+                    if boost <= prev_boost:
+                        continue
+                    cand["_pre_graph_score"] = orig_score
+                    cand["score"] = new_score
+                    if "rerank_utility" in cand:
+                        orig_util = float(cand.get("_pre_graph_utility", cand["rerank_utility"]))
+                        cand["_pre_graph_utility"] = orig_util
+                        cand["rerank_utility"] = round(orig_util + boost, 4)
+                    cand["graph_boost"] = boost
+                    cand["graph_boost_via"] = anchor_item["canonical_id"]
+                    cand["graph_boost_edge"] = edge_type
+                    any_changed = True
+                else:
+                    # Fast pre-checks before expensive `self.exact(nb_cid)` evaluation
+                    promoted_score = round(-boost, 4)
+                    if promoted_score <= top_anchor_score:
+                        continue
+                    if nb_name_norm and (
+                        nb_name_norm in excluded
+                        or nb_name_norm == top_anchor_name_norm
+                        or (dedup and nb_name_norm in by_norm_name)
+                    ):
+                        continue
+                    if cutoff_score is not None and promoted_score >= cutoff_score:
+                        continue
+
+                    promoted = self.exact(nb_cid)
+                    if promoted is None:
+                        continue
+                    if candidate_allowed is not None and not candidate_allowed(promoted):
+                        continue
+                    p_name_norm = normalized(promoted["name"])
+                    if p_name_norm in excluded or p_name_norm == top_anchor_name_norm:
+                        continue
+                    if dedup and p_name_norm in by_norm_name:
+                        continue
+                    promoted.pop("semantic_profile", None)
+                    promoted.pop("base_semantic_profile", None)
+                    promoted_entry = {
+                        **promoted,
+                        "_pre_graph_score": 0.0,
+                        "_pre_graph_utility": 0.0,
+                        "score": promoted_score,
+                        "rerank_utility": boost,
+                        "graph_boost": boost,
+                        "graph_boost_via": anchor_item["canonical_id"],
+                        "graph_boost_edge": edge_type,
+                    }
+                    new_idx = len(items)
+                    items.append(promoted_entry)
+                    by_cid[promoted_entry["canonical_id"]] = new_idx
+                    by_norm_name.setdefault(p_name_norm, new_idx)
+                    if limit > 0 and len(items) >= limit:
+                        cutoff_score = sorted(float(it["score"]) for it in items)[limit - 1]
+                    any_changed = True
+
+        for it in items:
+            it.pop("_pre_graph_score", None)
+            it.pop("_pre_graph_utility", None)
+
+        if not any_changed:
+            return items
+
+        tail = items[1:]
+        tail.sort(
+            key=lambda item: (
+                round(item["score"], 6),
+                bool(item.get("is_active_in_prompt", False)),
+                item["canonical_id"],
+            )
+        )
+        return [items[0]] + tail
 
 
 def refresh_index(vault, registry):

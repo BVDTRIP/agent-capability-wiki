@@ -710,6 +710,101 @@ def _publish_snapshot(path: Path, payload: dict[str, Any]) -> None:
     _atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
 
 
+def find_ghost_removed_cards(
+    vault_root: Path,
+    active_cids: set[str] | None = None,
+) -> list[Path]:
+    """Return sorted Paths of orphaned or REMOVED entity cards under wiki/entities/."""
+    from capwiki.core.phase0_schema import _parse_frontmatter
+
+    vault = Path(vault_root)
+    entities_dir = vault / "wiki" / "entities"
+    if not entities_dir.is_dir():
+        return []
+
+    if active_cids is None:
+        inv_path = vault / "output" / "phase0-canonical-inventory.json"
+        if inv_path.is_file():
+            try:
+                inv_data = json.loads(inv_path.read_text(encoding="utf-8-sig"))
+                if isinstance(inv_data, dict):
+                    active_cids = {
+                        str(item["canonical_id"])
+                        for item in inv_data.get("items", [])
+                        if isinstance(item, dict) and item.get("canonical_id")
+                    }
+            except (OSError, json.JSONDecodeError):
+                active_cids = None
+
+    removed_queue_cids: set[str] = set()
+    queue_db = vault / "output" / "phase0-queue.sqlite"
+    if queue_db.is_file():
+        qconn = sqlite3.connect(f"{queue_db.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+        try:
+            removed_queue_cids = {
+                row[0]
+                for row in qconn.execute("SELECT canonical_id FROM queue_items WHERE status = 'REMOVED'")
+            }
+        except sqlite3.OperationalError:
+            removed_queue_cids = set()
+        finally:
+            qconn.close()
+
+    ghosts: list[Path] = []
+    for md_file in sorted(entities_dir.rglob("*.md")):
+        try:
+            fields, _, err = _parse_frontmatter(md_file.read_text(encoding="utf-8-sig"))
+        except OSError:
+            continue
+        if err or not isinstance(fields, dict):
+            continue
+        status_val = str(fields.get("status") or "").strip().upper()
+        cid = fields.get("canonical_id")
+        cid_str = cid if isinstance(cid, str) and cid else ""
+        is_ghost = (
+            status_val == "REMOVED"
+            or (bool(cid_str) and active_cids is not None and cid_str not in active_cids)
+            or (bool(cid_str) and cid_str in removed_queue_cids)
+        )
+        if is_ghost:
+            ghosts.append(md_file)
+    return ghosts
+
+
+def prune_removed_cards(
+    vault_root: Path,
+    archive_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Archive orphaned REMOVED entity cards from wiki/entities/ before removing them."""
+    import shutil
+
+    vault = Path(vault_root)
+    entities_dir = vault / "wiki" / "entities"
+    if archive_dir is None:
+        archive_dir = vault / "backups" / "reconcile-removed"
+    else:
+        archive_dir = Path(archive_dir)
+
+    if not entities_dir.is_dir():
+        return {"pruned_count": 0, "archived_paths": [], "archive_dir": str(archive_dir)}
+
+    ghosts = find_ghost_removed_cards(vault)
+    archived_paths: list[str] = []
+    for md_file in ghosts:
+        rel = md_file.relative_to(entities_dir)
+        dest = archive_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(md_file, dest)
+        md_file.unlink()
+        archived_paths.append(str(dest))
+
+    return {
+        "pruned_count": len(archived_paths),
+        "archived_paths": archived_paths,
+        "archive_dir": str(archive_dir),
+    }
+
+
 def sync_incremental(vault: Path) -> dict[str, Any]:
     """Detect new or digest-changed resources and enqueue them as PENDING_UPDATE."""
     vault = Path(vault)

@@ -61,6 +61,11 @@ from capwiki.core.inventory import ensure_fresh_inventory, open_inventory
 from capwiki.core.source_policy_superpowers import excluded_identifier
 from capwiki.core.registry import Registry, normalized
 from capwiki.core.retrieval import _match_tier, route_structured, verified_skill_binding
+from capwiki.core.resource_safety import (
+    UNTRUSTED_COLD_BANNER,
+    is_cold_provenance,
+    safe_read_resource,
+)
 from capwiki.core.wiki_index import WikiIndex
 
 VAULT = InstancePaths.resolve().root
@@ -586,16 +591,26 @@ def read_skill_resource(identifier: str, relative_path: str, client: str | None 
     if err or match is None:
         return CallToolResult(isError=True, content=[TextContent(type="text", text=err or "Skill not found")])
 
-    skill_dir = Path(match["path"]).parent.resolve()
-    res = safe_read_resource(skill_dir, relative_path, max_bytes=MAX_SKILL_BYTES)
+    skill_path = Path(match["path"])
+    skill_dir = skill_path.parent.resolve()
+    res = safe_read_resource(
+        skill_dir,
+        relative_path,
+        max_bytes=MAX_SKILL_BYTES,
+        allowed_subdirs=frozenset({"scripts", "references", "assets"}),
+    )
     if not res.ok:
         return CallToolResult(
             isError=True,
             content=[TextContent(type="text", text=res.error)],
         )
 
+    header = f"# {canonical_id} :: {res.normalized_path}\n\n"
+    if is_cold_provenance(match.get("source"), skill_path):
+        header += UNTRUSTED_COLD_BANNER + "\n\n"
+
     return CallToolResult(
-        content=[TextContent(type="text", text=f"# {canonical_id} :: {res.normalized_path}\n\n{res.text}")],
+        content=[TextContent(type="text", text=f"{header}{res.text}")],
     )
 
 

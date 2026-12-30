@@ -83,22 +83,37 @@ async def probe_stdio(executable: Path, cwd: Path, env: dict[str, str], bundle: 
                 await session.initialize()
                 tools = await session.list_tools()
                 advertised = {tool.name: tool for tool in tools.tools}
-                for name, open_world in {
-                    "search_skills": True,
-                    "read_skill": True,
-                    "read_skill_resource": False,
-                    "record_skill_feedback": True,
-                }.items():
+                expected_tool_hints = {
+                    "search_skills": {
+                        "readOnlyHint": True,
+                        "destructiveHint": False,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
+                    "read_skill": {
+                        "readOnlyHint": True,
+                        "destructiveHint": False,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
+                    "read_skill_resource": {
+                        "readOnlyHint": True,
+                        "destructiveHint": False,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
+                    "record_skill_feedback": {
+                        "readOnlyHint": False,
+                        "destructiveHint": False,
+                        "idempotentHint": False,
+                        "openWorldHint": False,
+                    },
+                }
+                for name, expected_hints in expected_tool_hints.items():
                     require(name in advertised, f"missing MCP tool: {name}")
                     annotations = advertised[name].annotations
                     require(annotations is not None, f"missing MCP tool annotations: {name}")
                     hints = annotations.model_dump(by_alias=True, exclude_none=True)
-                    expected_hints = {
-                        "readOnlyHint": False,
-                        "destructiveHint": True,
-                        "idempotentHint": False,
-                        "openWorldHint": open_world,
-                    }
                     require(all(hints.get(key) is expected for key, expected in expected_hints.items()),
                             f"unexpected MCP tool annotations for {name}: {hints}")
                 found = (await session.call_tool("search_skills", {

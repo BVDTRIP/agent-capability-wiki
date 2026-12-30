@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from capwiki.core.source_policy import is_reparse_point
+
 DEFAULT_MAX_RESOURCE_BYTES = 100 * 1024
 
 SECRET_FILENAMES: frozenset[str] = frozenset({
@@ -116,7 +118,7 @@ def safe_read_resource(
     for seg in parts:
         curr = curr / seg
         try:
-            if curr.is_symlink() or curr.is_junction():
+            if curr.is_symlink() or is_reparse_point(curr):
                 resolved_curr = curr.resolve()
                 if not resolved_curr.is_relative_to(base):
                     return SafeReadResult(
